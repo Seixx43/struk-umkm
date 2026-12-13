@@ -1,0 +1,21 @@
+{
+  "dependencies": {
+    "next": "^15.5.29",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "description": "StrukKu \u2014 ekstraktor struk/invoice untuk UMKM Indonesia (Next.js App Router, JavaScript)",
+  "devDependencies": {
+    "eslint": "^8.57.0",
+    "eslint-config-next": "^15.5.29"
+  },
+  "name": "strukku-frontend",
+  "private": true,
+  "scripts": {
+    "build": "next build",
+    "dev": "next dev",
+    "lint": "next lint",
+    "start": "next start"
+  },
+  "version": "1.0.0"
+}
