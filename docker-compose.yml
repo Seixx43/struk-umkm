@@ -1,0 +1,42 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: strukku
+      POSTGRES_USER: strukku
+      POSTGRES_PASSWORD: strukku
+    volumes:
+      - strukku-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U strukku -d strukku"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgres://strukku:strukku@postgres:5432/strukku?sslmode=disable
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      PORT: "8080"
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8080
+    environment:
+      # Panggilan server-side (SSR) memakai nama service compose.
+      API_URL_INTERNAL: http://backend:8080
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  strukku-data:
