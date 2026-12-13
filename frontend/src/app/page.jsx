@@ -10,6 +10,7 @@ export default async function DashboardPage() {
   let stats = null;
   let transactions = [];
   let mode = null;
+  let demo = false;
   let error = null;
   try {
     const [statsResult, listResult, health] = await Promise.all([
@@ -20,6 +21,7 @@ export default async function DashboardPage() {
     stats = statsResult;
     transactions = listResult.transactions;
     mode = health.mode;
+    demo = Boolean(health.demo);
   } catch (err) {
     error = err.message;
   }
@@ -41,6 +43,18 @@ export default async function DashboardPage() {
           </Link>
         </p>
       </section>
+
+      {demo && (
+        <section className="glass panel" aria-live="polite" style={{ marginBottom: 20 }}>
+          <h2>Mode demo — backend belum terhubung</h2>
+          <p className="sub">
+            Yang tampil di bawah ini data contoh supaya tampilannya bisa dinilai
+            tanpa Docker. Upload tetap bisa dicoba, tapi menyimpan data butuh
+            backend: jalankan <code>docker compose up --build</code> dari folder
+            proyek, lalu muat ulang halaman ini.
+          </p>
+        </section>
+      )}
 
       {error ? (
         <section className="glass panel" aria-live="polite">
@@ -75,7 +89,9 @@ export default async function DashboardPage() {
                 <span className="dot" aria-hidden="true" />
                 {mode === "ai"
                   ? "Ekstraksi AI aktif (Gemini)"
-                  : "Mode contoh — isi GEMINI_API_KEY untuk ekstraksi AI asli"}
+                  : mode === "demo"
+                    ? "Mode demo frontend — data contoh, belum tersimpan"
+                    : "Mode contoh — isi GEMINI_API_KEY untuk ekstraksi AI asli"}
               </span>
             </p>
           </section>

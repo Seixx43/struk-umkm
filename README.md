@@ -89,6 +89,19 @@ Tiga service: `postgres` (16-alpine, volume persisten, healthcheck),
 `frontend`. Untuk ekstraksi AI asli, isi `GEMINI_API_KEY` di `.env`
 (lihat `.env.example`) sebelum `docker compose up`.
 
+### Hanya frontend (mode demo, tanpa Docker)
+
+```bash
+cd frontend
+npm install
+npm run dev        # http://localhost:3000
+```
+
+Bila backend tidak terjangkau, frontend otomatis masuk mode demo
+berlabel jelas: dashboard dan daftar transaksi menampilkan data contoh
+yang sama dengan seed backend, dan upload menampilkan hasil ekstraksi
+contoh. Menyimpan, menghapus, dan ekspor CSV tetap membutuhkan backend.
+
 ### Cara manual (dua terminal + PostgreSQL lokal)
 
 Prasyarat: Go 1.23+, Node 20+, PostgreSQL 14+.

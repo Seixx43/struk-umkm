@@ -184,7 +184,9 @@ export default function UploadFlow() {
               <span className="dot" aria-hidden="true" />
               {mode === "ai"
                 ? "Hasil ekstraksi AI (Gemini)"
-                : "Mode contoh — isi GEMINI_API_KEY untuk ekstraksi AI asli"}
+                : mode === "demo"
+                  ? "Mode demo — hasil contoh, belum bisa disimpan"
+                  : "Mode contoh — isi GEMINI_API_KEY untuk ekstraksi AI asli"}
             </span>
           </p>
 

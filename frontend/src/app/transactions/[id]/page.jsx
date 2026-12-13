@@ -79,7 +79,14 @@ export default async function TransactionDetailPage({ params }) {
           <dd>{SOURCE_LABELS[tx.source] || tx.source}</dd>
         </dl>
 
-        <DeleteButton id={tx.id} merchant={tx.merchant} />
+        {tx.demo ? (
+          <p className="warn-box" role="status">
+            Mode demo — transaksi contoh, backend belum terhubung jadi belum
+            bisa dihapus atau diubah.
+          </p>
+        ) : (
+          <DeleteButton id={tx.id} merchant={tx.merchant} />
+        )}
       </section>
     </>
   );

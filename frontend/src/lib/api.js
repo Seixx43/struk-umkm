@@ -1,6 +1,9 @@
 /**
- * Klien API StrukKu. Semua data berasal dari backend Go;
- * frontend tidak menyimpan data sendiri.
+ * Klien API StrukKu. Data berasal dari backend Go; frontend tidak
+ * menyimpan data sendiri. Bila backend tidak terjangkau sama sekali
+ * (mis. frontend dijalankan tanpa Docker), baca/ekstraksi jatuh ke
+ * mode demo berlabel jelas (lihat lib/demo.js), sedangkan simpan dan
+ * hapus tetap gagal dengan pesan yang jujur.
  *
  * @typedef {Object} ReceiptItem
  * @property {string} name
@@ -21,6 +24,15 @@
  * @typedef {Extraction & {id: string, source: string, createdAt: string}} Transaction
  */
 
+import {
+  DEMO_WRITE_ERROR,
+  demoExtract,
+  demoGetTransaction,
+  demoHealth,
+  demoListTransactions,
+  demoStats,
+} from "./demo";
+
 const PUBLIC_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
 
 /** Di server (docker compose) backend dijangkau lewat nama service. */
@@ -32,9 +44,16 @@ export function clientApiUrl() {
   return PUBLIC_API_URL;
 }
 
-async function request(path, options = {}) {
+async function request(path, options = {}, demoFallback = null) {
   const base = typeof window === "undefined" ? serverApiUrl() : PUBLIC_API_URL;
-  const response = await fetch(`${base}${path}`, { cache: "no-store", ...options });
+  let response;
+  try {
+    response = await fetch(`${base}${path}`, { cache: "no-store", ...options });
+  } catch {
+    // Backend tidak terjangkau (bukan error HTTP): mode demo bila ada.
+    if (demoFallback) return demoFallback();
+    throw new Error(DEMO_WRITE_ERROR);
+  }
   if (!response.ok) {
     let message = `Permintaan gagal (status ${response.status}).`;
     try {
@@ -54,12 +73,12 @@ export function listTransactions(params = {}) {
   const query = new URLSearchParams(
     Object.entries(params).filter(([, value]) => value),
   ).toString();
-  return request(`/api/transactions${query ? `?${query}` : ""}`);
+  return request(`/api/transactions${query ? `?${query}` : ""}`, {}, () => demoListTransactions(params));
 }
 
 /** @returns {Promise<Transaction>} */
 export function getTransaction(id) {
-  return request(`/api/transactions/${id}`);
+  return request(`/api/transactions/${id}`, {}, () => demoGetTransaction(id));
 }
 
 export function createTransaction(extraction, source) {
@@ -78,15 +97,15 @@ export function deleteTransaction(id) {
 export function extractReceipt(file) {
   const form = new FormData();
   form.append("file", file);
-  return request("/api/extract", { method: "POST", body: form });
+  return request("/api/extract", { method: "POST", body: form }, demoExtract);
 }
 
 export function getStats(month) {
-  return request(`/api/stats${month ? `?month=${month}` : ""}`);
+  return request(`/api/stats${month ? `?month=${month}` : ""}`, {}, () => demoStats(month));
 }
 
 export function getHealth() {
-  return request("/api/health");
+  return request("/api/health", {}, demoHealth);
 }
 
 export function csvExportUrl(params = {}) {

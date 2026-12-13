@@ -14,10 +14,12 @@ export default async function TransactionsPage({ searchParams }) {
   };
 
   let transactions = [];
+  let demo = false;
   let error = null;
   try {
     const result = await listTransactions(filter);
     transactions = result.transactions;
+    demo = Boolean(result.demo);
   } catch (err) {
     error = err.message;
   }
@@ -57,10 +59,23 @@ export default async function TransactionsPage({ searchParams }) {
           <button type="submit" className="btn btn-primary">
             Terapkan filter
           </button>
-          <a className="btn btn-ghost" href={csvExportUrl(filter)}>
-            Ekspor CSV
-          </a>
+          {demo ? (
+            <span className="btn btn-ghost" aria-disabled="true" title="Butuh backend">
+              Ekspor CSV (butuh backend)
+            </span>
+          ) : (
+            <a className="btn btn-ghost" href={csvExportUrl(filter)}>
+              Ekspor CSV
+            </a>
+          )}
         </form>
+
+        {demo && (
+          <p className="warn-box" role="status" style={{ marginBottom: 18 }}>
+            Mode demo — backend belum terhubung, daftar di bawah ini data contoh
+            dan belum tersimpan di database.
+          </p>
+        )}
 
         {error ? (
           <p className="error-box" role="alert">
