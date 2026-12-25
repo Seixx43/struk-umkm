@@ -1,0 +1,18 @@
+# Blueprint Render untuk backend StrukKu (free tier).
+# Deploy belum dijalankan; berkas ini hanya menyiapkan konfigurasi.
+# DATABASE_URL diisi manual saat deploy dari Neon Free (jangan commit nilainya).
+services:
+  - type: web
+    name: strukku-api
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
