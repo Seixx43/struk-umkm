@@ -1,5 +1,9 @@
 # StrukKu — Ekstraktor Struk untuk UMKM
 
+**▶ Live demo: https://struk-umkm.vercel.app** — klik “Coba akun demo”
+untuk masuk tanpa daftar (backend Go + PostgreSQL asli; ekstraksi struk
+saat ini mode contoh berlabel).
+
 Foto struk belanja, StrukKu mengubahnya menjadi catatan pengeluaran
 terstruktur: merchant, tanggal, item, pajak, diskon, total, metode
 pembayaran, dan kategori. Dibangun sebagai proyek portofolio full-stack:
