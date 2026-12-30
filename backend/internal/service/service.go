@@ -1,10 +1,11 @@
 // Package service berisi logika aplikasi di antara handler HTTP
-// dan repository/extractor: validasi, statistik, dan seed data.
+// dan repository/extractor: auth, RBAC, approval, budget, statistik.
 package service
 
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -43,34 +44,136 @@ func (s *Service) Extract(ctx context.Context, file extractor.File) (ExtractResu
 	}, nil
 }
 
-func (s *Service) List(ctx context.Context, filter repository.Filter) ([]domain.Transaction, error) {
-	return s.repo.List(ctx, filter)
+// --- Transaksi & approval ---
+//
+// Aturan status awal (didokumentasikan di README):
+//   - staff membuat transaksi  -> pending, menunggu review owner/admin.
+//   - owner/admin membuat      -> langsung approved (mereka reviewer-nya).
+// Statistik dashboard dan ekspor CSV hanya menghitung approved.
+
+func (s *Service) ListTransactions(ctx context.Context, actor Actor, filter repository.Filter) ([]domain.Transaction, error) {
+	if filter.Status != "" && !domain.TxStatus(filter.Status).Valid() {
+		return nil, fmt.Errorf("%w: status tidak dikenal", domain.ErrValidation)
+	}
+	return s.repo.ListTransactions(ctx, actor.WorkspaceID, filter)
 }
 
-func (s *Service) Get(ctx context.Context, id string) (domain.Transaction, error) {
-	return s.repo.Get(ctx, id)
+func (s *Service) GetTransaction(ctx context.Context, actor Actor, id string) (domain.Transaction, error) {
+	return s.repo.GetTransaction(ctx, actor.WorkspaceID, id)
 }
 
-func (s *Service) Delete(ctx context.Context, id string) error {
-	return s.repo.Delete(ctx, id)
+func normalizeSource(source string) string {
+	if source != "ai" && source != "contoh" && source != "manual" {
+		return "manual"
+	}
+	return source
 }
 
-// Create memvalidasi ekstraksi yang sudah dikonfirmasi user lalu menyimpannya.
-func (s *Service) Create(ctx context.Context, extraction domain.Extraction, source string) (domain.Transaction, error) {
+func (s *Service) CreateTransaction(ctx context.Context, actor Actor, extraction domain.Extraction, source string) (domain.Transaction, error) {
 	if err := extraction.Validate(); err != nil {
 		return domain.Transaction{}, err
 	}
-	if source != "ai" && source != "contoh" && source != "manual" {
-		source = "manual"
-	}
+	now := time.Now()
 	tx := domain.Transaction{
-		ID:         newUUID(),
-		Extraction: extraction,
-		Source:     source,
-		CreatedAt:  time.Now(),
+		ID:          newUUID(),
+		Extraction:  extraction,
+		Source:      normalizeSource(source),
+		WorkspaceID: actor.WorkspaceID,
+		CreatedBy:   actor.User.ID,
+		CreatedAt:   now,
 	}
-	return s.repo.Create(ctx, tx)
+	if actor.Role.CanReview() {
+		tx.Status = domain.StatusApproved
+		tx.ReviewedBy = actor.User.ID
+		tx.ReviewedAt = &now
+	} else {
+		tx.Status = domain.StatusPending
+	}
+	created, err := s.repo.CreateTransaction(ctx, tx)
+	if err != nil {
+		return domain.Transaction{}, err
+	}
+	s.audit(ctx, actor.WorkspaceID, actor.User.ID, "transaction.create", "transaction",
+		created.ID, fmt.Sprintf("%s %d (%s)", created.Merchant, created.Total, created.Status))
+	return created, nil
 }
+
+// UpdateTransaction: owner/admin boleh mengubah transaksi apa pun;
+// staff hanya transaksi pending miliknya sendiri.
+func (s *Service) UpdateTransaction(ctx context.Context, actor Actor, id string, extraction domain.Extraction, source string) (domain.Transaction, error) {
+	existing, err := s.repo.GetTransaction(ctx, actor.WorkspaceID, id)
+	if err != nil {
+		return domain.Transaction{}, err
+	}
+	if !actor.Role.CanReview() &&
+		(existing.CreatedBy != actor.User.ID || existing.Status != domain.StatusPending) {
+		return domain.Transaction{}, ErrForbidden
+	}
+	if err := extraction.Validate(); err != nil {
+		return domain.Transaction{}, err
+	}
+	existing.Extraction = extraction
+	existing.Source = normalizeSource(source)
+	updated, err := s.repo.UpdateTransaction(ctx, existing)
+	if err != nil {
+		return domain.Transaction{}, err
+	}
+	s.audit(ctx, actor.WorkspaceID, actor.User.ID, "transaction.update", "transaction", id, updated.Merchant)
+	return updated, nil
+}
+
+// ReviewTransaction menangani approve/reject; hanya owner/admin,
+// hanya dari status pending.
+func (s *Service) ReviewTransaction(ctx context.Context, actor Actor, id string, approve bool) (domain.Transaction, error) {
+	if !actor.Role.CanReview() {
+		return domain.Transaction{}, ErrForbidden
+	}
+	tx, err := s.repo.GetTransaction(ctx, actor.WorkspaceID, id)
+	if err != nil {
+		return domain.Transaction{}, err
+	}
+	if tx.Status != domain.StatusPending {
+		return domain.Transaction{}, fmt.Errorf("%w: transaksi sudah berstatus %s", ErrConflict, tx.Status)
+	}
+	now := time.Now()
+	if approve {
+		tx.Status = domain.StatusApproved
+	} else {
+		tx.Status = domain.StatusRejected
+	}
+	tx.ReviewedBy = actor.User.ID
+	tx.ReviewedAt = &now
+	updated, err := s.repo.UpdateTransaction(ctx, tx)
+	if err != nil {
+		return domain.Transaction{}, err
+	}
+	action := "transaction.reject"
+	if approve {
+		action = "transaction.approve"
+	}
+	s.audit(ctx, actor.WorkspaceID, actor.User.ID, action, "transaction", id, updated.Merchant)
+	return updated, nil
+}
+
+// DeleteTransaction: owner/admin boleh menghapus apa pun; staff hanya
+// transaksi pending miliknya sendiri.
+func (s *Service) DeleteTransaction(ctx context.Context, actor Actor, id string) error {
+	existing, err := s.repo.GetTransaction(ctx, actor.WorkspaceID, id)
+	if err != nil {
+		return err
+	}
+	if !actor.Role.CanReview() &&
+		(existing.CreatedBy != actor.User.ID || existing.Status != domain.StatusPending) {
+		return ErrForbidden
+	}
+	if err := s.repo.DeleteTransaction(ctx, actor.WorkspaceID, id); err != nil {
+		return err
+	}
+	s.audit(ctx, actor.WorkspaceID, actor.User.ID, "transaction.delete", "transaction", id, existing.Merchant)
+	return nil
+}
+
+// --- Statistik (approved saja) ---
 
 type CategoryTotal struct {
 	Category domain.Category `json:"category"`
@@ -79,23 +182,33 @@ type CategoryTotal struct {
 }
 
 type Stats struct {
-	Month      string          `json:"month"`
-	Total      domain.Rupiah   `json:"total"`
-	Count      int             `json:"count"`
-	ByCategory []CategoryTotal `json:"byCategory"`
+	Month        string          `json:"month"`
+	Total        domain.Rupiah   `json:"total"`
+	Count        int             `json:"count"`
+	PendingCount int             `json:"pendingCount"`
+	ByCategory   []CategoryTotal `json:"byCategory"`
 }
 
-func (s *Service) Stats(ctx context.Context, month string) (Stats, error) {
+func (s *Service) Stats(ctx context.Context, actor Actor, month string) (Stats, error) {
 	if month == "" {
 		month = time.Now().Format("2006-01")
 	}
-	txs, err := s.repo.List(ctx, repository.Filter{Month: month})
+	if _, err := time.Parse("2006-01", month); err != nil {
+		return Stats{}, fmt.Errorf("%w: month harus berformat YYYY-MM", domain.ErrValidation)
+	}
+	approved, err := s.repo.ListTransactions(ctx, actor.WorkspaceID,
+		repository.Filter{Month: month, Status: string(domain.StatusApproved)})
 	if err != nil {
 		return Stats{}, err
 	}
-	stats := Stats{Month: month, Count: len(txs), ByCategory: []CategoryTotal{}}
+	pending, err := s.repo.ListTransactions(ctx, actor.WorkspaceID,
+		repository.Filter{Month: month, Status: string(domain.StatusPending)})
+	if err != nil {
+		return Stats{}, err
+	}
+	stats := Stats{Month: month, Count: len(approved), PendingCount: len(pending), ByCategory: []CategoryTotal{}}
 	byCategory := map[domain.Category]*CategoryTotal{}
-	for _, tx := range txs {
+	for _, tx := range approved {
 		stats.Total += tx.Total
 		entry, ok := byCategory[tx.Category]
 		if !ok {
@@ -114,19 +227,156 @@ func (s *Service) Stats(ctx context.Context, month string) (Stats, error) {
 	return stats, nil
 }
 
-// SeedIfEmpty mengisi transaksi contoh realistis saat tabel masih kosong,
-// supaya dashboard langsung hidup saat pertama dibuka.
-func (s *Service) SeedIfEmpty(ctx context.Context) error {
-	count, err := s.repo.Count(ctx)
-	if err != nil || count > 0 {
-		return err
+// --- Budget ---
+
+func validateBudget(category domain.Category, period string, limit domain.Rupiah) error {
+	if !category.Valid() {
+		return fmt.Errorf("%w: category tidak dikenal", domain.ErrValidation)
 	}
-	for _, extraction := range seedExtractions() {
-		if _, err := s.Create(ctx, extraction, "contoh"); err != nil {
-			return fmt.Errorf("seed transaksi: %w", err)
-		}
+	if _, err := time.Parse("2006-01", period); err != nil {
+		return fmt.Errorf("%w: period harus berformat YYYY-MM", domain.ErrValidation)
+	}
+	if limit <= 0 {
+		return fmt.Errorf("%w: limitAmount harus lebih dari Rp0", domain.ErrValidation)
 	}
 	return nil
+}
+
+func (s *Service) ListBudgets(ctx context.Context, actor Actor, period string) ([]domain.Budget, error) {
+	if period == "" {
+		period = time.Now().Format("2006-01")
+	}
+	result, err := s.repo.ListBudgets(ctx, actor.WorkspaceID, period)
+	if result == nil {
+		result = []domain.Budget{}
+	}
+	return result, err
+}
+
+func (s *Service) CreateBudget(ctx context.Context, actor Actor, category domain.Category, period string, limit domain.Rupiah) (domain.Budget, error) {
+	if !actor.Role.CanReview() {
+		return domain.Budget{}, ErrForbidden
+	}
+	if period == "" {
+		period = time.Now().Format("2006-01")
+	}
+	if err := validateBudget(category, period, limit); err != nil {
+		return domain.Budget{}, err
+	}
+	budget, err := s.repo.CreateBudget(ctx, domain.Budget{
+		ID: newUUID(), WorkspaceID: actor.WorkspaceID,
+		Category: category, Period: period, LimitAmount: limit,
+	})
+	if errors.Is(err, repository.ErrConflict) {
+		return domain.Budget{}, fmt.Errorf("%w: budget kategori itu untuk periode ini sudah ada", ErrConflict)
+	}
+	if err != nil {
+		return domain.Budget{}, err
+	}
+	s.audit(ctx, actor.WorkspaceID, actor.User.ID, "budget.create", "budget", budget.ID,
+		fmt.Sprintf("%s %s limit %d", category, period, limit))
+	return budget, nil
+}
+
+func (s *Service) UpdateBudget(ctx context.Context, actor Actor, id string, category domain.Category, period string, limit domain.Rupiah) (domain.Budget, error) {
+	if !actor.Role.CanReview() {
+		return domain.Budget{}, ErrForbidden
+	}
+	if period == "" {
+		period = time.Now().Format("2006-01")
+	}
+	if err := validateBudget(category, period, limit); err != nil {
+		return domain.Budget{}, err
+	}
+	budget, err := s.repo.UpdateBudget(ctx, domain.Budget{
+		ID: id, WorkspaceID: actor.WorkspaceID,
+		Category: category, Period: period, LimitAmount: limit,
+	})
+	if errors.Is(err, repository.ErrConflict) {
+		return domain.Budget{}, fmt.Errorf("%w: budget kategori itu untuk periode ini sudah ada", ErrConflict)
+	}
+	if err != nil {
+		return domain.Budget{}, err
+	}
+	s.audit(ctx, actor.WorkspaceID, actor.User.ID, "budget.update", "budget", id,
+		fmt.Sprintf("%s %s limit %d", category, period, limit))
+	return budget, nil
+}
+
+func (s *Service) DeleteBudget(ctx context.Context, actor Actor, id string) error {
+	if !actor.Role.CanReview() {
+		return ErrForbidden
+	}
+	if err := s.repo.DeleteBudget(ctx, actor.WorkspaceID, id); err != nil {
+		return err
+	}
+	s.audit(ctx, actor.WorkspaceID, actor.User.ID, "budget.delete", "budget", id, "")
+	return nil
+}
+
+type BudgetSummaryRow struct {
+	Category      domain.Category `json:"category"`
+	Period        string          `json:"period"`
+	LimitAmount   domain.Rupiah   `json:"limitAmount"`
+	ApprovedSpend domain.Rupiah   `json:"approvedSpend"`
+	PendingSpend  domain.Rupiah   `json:"pendingSpend"`
+	PercentUsed   float64         `json:"percentUsed"`
+}
+
+type BudgetSummary struct {
+	Period string             `json:"period"`
+	Rows   []BudgetSummaryRow `json:"rows"`
+}
+
+// BudgetSummary menggabungkan budget periode berjalan dengan belanja
+// approved + pending per kategori (kategori tanpa budget ikut tampil
+// dengan limit 0 supaya pengeluaran tak teranggarkan tetap terlihat).
+func (s *Service) BudgetSummary(ctx context.Context, actor Actor, period string) (BudgetSummary, error) {
+	if period == "" {
+		period = time.Now().Format("2006-01")
+	}
+	if _, err := time.Parse("2006-01", period); err != nil {
+		return BudgetSummary{}, fmt.Errorf("%w: period harus berformat YYYY-MM", domain.ErrValidation)
+	}
+	budgets, err := s.repo.ListBudgets(ctx, actor.WorkspaceID, period)
+	if err != nil {
+		return BudgetSummary{}, err
+	}
+	txs, err := s.repo.ListTransactions(ctx, actor.WorkspaceID, repository.Filter{Month: period})
+	if err != nil {
+		return BudgetSummary{}, err
+	}
+	rows := map[domain.Category]*BudgetSummaryRow{}
+	ensure := func(category domain.Category) *BudgetSummaryRow {
+		row, ok := rows[category]
+		if !ok {
+			row = &BudgetSummaryRow{Category: category, Period: period}
+			rows[category] = row
+		}
+		return row
+	}
+	for _, budget := range budgets {
+		ensure(budget.Category).LimitAmount = budget.LimitAmount
+	}
+	for _, tx := range txs {
+		switch tx.Status {
+		case domain.StatusApproved:
+			ensure(tx.Category).ApprovedSpend += tx.Total
+		case domain.StatusPending:
+			ensure(tx.Category).PendingSpend += tx.Total
+		}
+	}
+	summary := BudgetSummary{Period: period, Rows: []BudgetSummaryRow{}}
+	for _, row := range rows {
+		if row.LimitAmount > 0 {
+			row.PercentUsed = float64(row.ApprovedSpend) / float64(row.LimitAmount) * 100
+		}
+		summary.Rows = append(summary.Rows, *row)
+	}
+	sort.Slice(summary.Rows, func(i, j int) bool {
+		return summary.Rows[i].Category < summary.Rows[j].Category
+	})
+	return summary, nil
 }
 
 func newUUID() string {

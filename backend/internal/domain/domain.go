@@ -128,8 +128,13 @@ type Transaction struct {
 	ID string `json:"id"`
 	Extraction
 	// Source: "ai" (Gemini), "contoh" (mode contoh), atau "manual".
-	Source    string    `json:"source"`
-	CreatedAt time.Time `json:"createdAt"`
+	Source      string     `json:"source"`
+	WorkspaceID string     `json:"workspaceId"`
+	CreatedBy   string     `json:"createdBy,omitempty"`
+	Status      TxStatus   `json:"status"`
+	ReviewedBy  string     `json:"reviewedBy,omitempty"`
+	ReviewedAt  *time.Time `json:"reviewedAt,omitempty"`
+	CreatedAt   time.Time  `json:"createdAt"`
 }
 
 func (t Transaction) Month() string {
@@ -184,4 +189,83 @@ func (e *Extraction) Validate() error {
 		e.PaymentMethod = "Tunai"
 	}
 	return nil
+}
+
+// --- Multi-tenant SaaS (Phase 1) ---
+
+type Role string
+
+const (
+	RoleOwner Role = "owner"
+	RoleAdmin Role = "admin"
+	RoleStaff Role = "staff"
+)
+
+func (r Role) Valid() bool { return r == RoleOwner || r == RoleAdmin || r == RoleStaff }
+
+// CanReview: owner/admin boleh approve/reject dan mengelola budget/audit.
+func (r Role) CanReview() bool { return r == RoleOwner || r == RoleAdmin }
+
+type TxStatus string
+
+const (
+	StatusPending  TxStatus = "pending"
+	StatusApproved TxStatus = "approved"
+	StatusRejected TxStatus = "rejected"
+)
+
+func (s TxStatus) Valid() bool {
+	return s == StatusPending || s == StatusApproved || s == StatusRejected
+}
+
+// User tidak pernah membawa password hash ke JSON.
+type User struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Email        string    `json:"email"`
+	PasswordHash string    `json:"-"`
+	CreatedAt    time.Time `json:"createdAt"`
+}
+
+type Workspace struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// WorkspaceMembership adalah workspace beserta peran user yang meminta.
+type WorkspaceMembership struct {
+	Workspace
+	Role Role `json:"role"`
+}
+
+type Member struct {
+	UserID    string    `json:"userId"`
+	Name      string    `json:"name"`
+	Email     string    `json:"email"`
+	Role      Role      `json:"role"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+type AuditLog struct {
+	ID          string    `json:"id"`
+	WorkspaceID string    `json:"workspaceId"`
+	ActorID     string    `json:"actorId,omitempty"`
+	ActorName   string    `json:"actorName,omitempty"`
+	Action      string    `json:"action"`
+	EntityType  string    `json:"entityType"`
+	EntityID    string    `json:"entityId,omitempty"`
+	Detail      string    `json:"detail,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
+}
+
+// Budget adalah batas pengeluaran satu kategori untuk satu periode YYYY-MM.
+type Budget struct {
+	ID          string    `json:"id"`
+	WorkspaceID string    `json:"workspaceId"`
+	Category    Category  `json:"category"`
+	Period      string    `json:"period"`
+	LimitAmount Rupiah    `json:"limitAmount"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }

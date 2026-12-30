@@ -6,6 +6,12 @@
 //	GEMINI_API_KEY  opsional; kosong = mode contoh tanpa biaya
 //	GEMINI_MODEL    opsional; default gemini-2.5-flash
 //	PORT            opsional; default 8080
+//	CORS_ORIGIN     opsional; daftar origin frontend dipisah koma,
+//	                default http://localhost:3000
+//	COOKIE_SECURE   opsional; "true" untuk produksi HTTPS cross-origin
+//	                (cookie SameSite=None; Secure)
+//	SEED_DEMO       opsional; "true" membuat akun demo publik
+//	                demo@strukku.id (tidak pernah otomatis)
 package main
 
 import (
@@ -13,6 +19,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Seixx43/struk-umkm/backend/internal/extractor"
@@ -47,9 +54,22 @@ func main() {
 
 	ext := extractor.FromEnv()
 	svc := service.New(repo, ext)
-	if err := svc.SeedIfEmpty(ctx); err != nil {
-		logger.Error("seed data gagal", "error", err)
-		os.Exit(1)
+	if os.Getenv("SEED_DEMO") == "true" {
+		if err := svc.SeedDemo(ctx); err != nil {
+			logger.Error("seed demo gagal", "error", err)
+			os.Exit(1)
+		}
+		logger.Info("akun demo siap", "email", service.DemoEmail)
+	}
+
+	corsOrigins := []string{"http://localhost:3000"}
+	if raw := os.Getenv("CORS_ORIGIN"); raw != "" {
+		corsOrigins = nil
+		for _, origin := range strings.Split(raw, ",") {
+			if origin = strings.TrimSpace(origin); origin != "" {
+				corsOrigins = append(corsOrigins, origin)
+			}
+		}
 	}
 
 	port := os.Getenv("PORT")
@@ -57,8 +77,11 @@ func main() {
 		port = "8080"
 	}
 	server := &http.Server{
-		Addr:              ":" + port,
-		Handler:           httpapi.New(svc, logger),
+		Addr: ":" + port,
+		Handler: httpapi.NewWithConfig(svc, logger, httpapi.Config{
+			CORSOrigins:  corsOrigins,
+			CookieSecure: os.Getenv("COOKIE_SECURE") == "true",
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	logger.Info("StrukKu backend berjalan", "port", port, "mode_ekstraksi", ext.Mode())

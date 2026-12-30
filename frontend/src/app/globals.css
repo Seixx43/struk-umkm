@@ -89,6 +89,7 @@ a { color: inherit; }
 .shell { max-width: 1120px; margin: 0 auto; padding: 20px 20px 72px; }
 
 .topbar {
+  flex-wrap: wrap;
   position: sticky;
   top: 14px;
   z-index: 20;
@@ -236,7 +237,7 @@ a { color: inherit; }
 
 label.field { display: block; font-weight: 600; font-size: 0.92rem; margin-bottom: 14px; }
 label.field > span { display: block; margin-bottom: 6px; }
-input[type="text"], input[type="number"], input[type="date"], input[type="month"], select {
+input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="date"], input[type="month"], select {
   font: inherit;
   width: 100%;
   padding: 10px 12px;
@@ -266,8 +267,7 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
 }
 .icon-btn:hover { background: #fff; }
 
-/* Dropzone — pola interaksi diadaptasi dari komponen File Dropzone 21st.dev,
-   materialnya liquid glass (lihat README). */
+/* Dropzone upload struk. */
 .dropzone {
   border: 2px dashed rgba(15, 118, 110, 0.55);
   border-radius: var(--radius-lg);
@@ -285,7 +285,7 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
   border: 1px solid var(--line); box-shadow: 0 10px 24px rgba(3, 24, 20, 0.25);
 }
 
-.filter-bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; margin-bottom: 18px; }
+.filter-bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 18px; }
 .filter-bar label.field { margin-bottom: 0; min-width: 160px; }
 
 .detail-rows { display: grid; grid-template-columns: 180px 1fr; gap: 10px 18px; margin: 18px 0; }
@@ -314,3 +314,63 @@ dialog.confirm::backdrop { background: rgba(4, 32, 27, 0.55); backdrop-filter: b
   position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap;
 }
+
+/* ---------- Akun, workspace, status, budget, member ---------- */
+.topbar-account { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.topbar-user { font-weight: 650; font-size: 0.92rem; }
+.topbar-muted { color: var(--muted); font-size: 0.9rem; }
+.workspace-switcher select { width: auto; max-width: 240px; padding: 8px 10px; font-weight: 600; }
+.btn-small { padding: 8px 14px; font-size: 0.9rem; border-radius: 11px; }
+.badge.is-demo .dot { background: var(--accent); }
+
+.auth-panel { max-width: 520px; }
+.auth-divider {
+  display: flex; align-items: center; gap: 14px; margin: 22px 0;
+  color: var(--muted); font-size: 0.88rem; font-weight: 600;
+}
+.auth-divider::before, .auth-divider::after {
+  content: ""; flex: 1; height: 1px; background: var(--line);
+}
+.auth-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.link-button {
+  font: inherit; background: none; border: none; padding: 0;
+  color: var(--brand-dark); font-weight: 650; cursor: pointer; text-decoration: underline;
+}
+
+.status-badge {
+  display: inline-flex; align-items: center;
+  font-size: 0.76rem; font-weight: 700; letter-spacing: 0.01em;
+  padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.6); color: var(--muted); vertical-align: middle;
+}
+.status-badge.is-approved { background: rgba(15, 118, 110, 0.14); color: #0b5a54; border-color: rgba(15, 118, 110, 0.4); }
+.status-badge.is-pending { background: rgba(217, 119, 6, 0.16); color: #92400e; border-color: rgba(217, 119, 6, 0.45); }
+.status-badge.is-rejected { background: rgba(185, 28, 28, 0.12); color: #991b1b; border-color: rgba(185, 28, 28, 0.4); }
+
+.tx-row { display: flex; align-items: center; gap: 12px; }
+.tx-row .tx-item { flex: 1; min-width: 0; }
+.review-actions { display: inline-flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.tx-row .review-actions { margin-top: 0; flex: none; }
+.detail-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+.budget-row { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.budget-row:last-child { border-bottom: none; }
+.budget-head {
+  display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  font-weight: 650; font-size: 0.94rem; margin-bottom: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.bar-fill.is-warn { background: var(--accent); }
+.bar-fill.is-over { background: var(--danger); }
+.budget-note { color: var(--muted); font-size: 0.86rem; margin: 7px 0 0; }
+.budget-note.is-warn { color: #92400e; font-weight: 650; }
+.budget-note.is-over { color: #991b1b; font-weight: 650; }
+
+.member-list { list-style: none; margin: 0; padding: 0; }
+.member-row {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 16px; flex-wrap: wrap; padding: 13px 4px; border-bottom: 1px solid var(--line);
+}
+.member-row:last-child { border-bottom: none; }
+.member-actions { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.member-actions select { width: auto; padding: 8px 10px; }

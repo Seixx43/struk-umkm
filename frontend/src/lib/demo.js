@@ -1,8 +1,8 @@
 /**
- * Mode demo frontend: dipakai hanya bila backend Go tidak terjangkau
- * (mis. frontend dijalankan sendiri tanpa Docker). Datanya contoh yang
- * sama dengan seed backend, selalu dilabeli demo di UI, dan tidak ada
- * yang tersimpan — simpan/hapus tetap membutuhkan backend.
+ * Mode data contoh frontend: hanya aktif bila pengguna memilihnya
+ * eksplisit dari halaman masuk (tanpa login). Datanya contoh, selalu
+ * dilabeli demo di UI, dan tidak ada yang tersimpan — simpan/hapus
+ * tetap membutuhkan akun dan backend.
  */
 
 function seedDate(monthOffset, day) {
@@ -99,6 +99,7 @@ const TRANSACTIONS = SEED.map((tx, index) => ({
   ...tx,
   id: `demo-${index + 1}`,
   source: "contoh",
+  status: index === 1 || index === 4 ? "pending" : "approved",
   createdAt: `${tx.date}T00:00:00.000Z`,
   demo: true,
 })).sort((a, b) => b.date.localeCompare(a.date));
@@ -112,11 +113,12 @@ export function demoHealth() {
 }
 
 export function demoListTransactions(params = {}) {
-  const { month = "", category = "", q = "" } = params;
+  const { month = "", category = "", q = "", status = "" } = params;
   const transactions = TRANSACTIONS.filter(
     (tx) =>
       (!month || tx.date.startsWith(month)) &&
       (!category || tx.category === category) &&
+      (!status || tx.status === status) &&
       (!q || tx.merchant.toLowerCase().includes(q.toLowerCase())),
   );
   return { transactions, demo: true };
@@ -131,7 +133,8 @@ export function demoGetTransaction(id) {
 export function demoStats(month) {
   const effectiveMonth =
     month || `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}`;
-  const txs = TRANSACTIONS.filter((tx) => tx.date.startsWith(effectiveMonth));
+  const monthTxs = TRANSACTIONS.filter((tx) => tx.date.startsWith(effectiveMonth));
+  const txs = monthTxs.filter((tx) => tx.status === "approved");
   const byCategory = new Map();
   for (const tx of txs) {
     const entry = byCategory.get(tx.category) || { category: tx.category, total: 0, count: 0 };
@@ -143,6 +146,7 @@ export function demoStats(month) {
     month: effectiveMonth,
     total: txs.reduce((sum, tx) => sum + tx.total, 0),
     count: txs.length,
+    pendingCount: monthTxs.filter((tx) => tx.status === "pending").length,
     byCategory: [...byCategory.values()].sort((a, b) => b.total - a.total),
     demo: true,
   };
@@ -171,4 +175,28 @@ export function demoExtract() {
       "Mode demo: backend belum terhubung, jadi ini hasil contoh dan belum bisa disimpan.",
     ],
   };
+}
+
+export function demoBudgetSummary(period) {
+  const effectivePeriod =
+    period || `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}`;
+  const rows = new Map();
+  const ensure = (category) => {
+    if (!rows.has(category)) {
+      rows.set(category, {
+        category, period: effectivePeriod, limitAmount: 0,
+        approvedSpend: 0, pendingSpend: 0, percentUsed: 0,
+      });
+    }
+    return rows.get(category);
+  };
+  ensure("bahan-baku").limitAmount = 1500000;
+  for (const tx of TRANSACTIONS.filter((item) => item.date.startsWith(effectivePeriod))) {
+    if (tx.status === "approved") ensure(tx.category).approvedSpend += tx.total;
+    if (tx.status === "pending") ensure(tx.category).pendingSpend += tx.total;
+  }
+  for (const row of rows.values()) {
+    row.percentUsed = row.limitAmount > 0 ? (row.approvedSpend / row.limitAmount) * 100 : 0;
+  }
+  return { period: effectivePeriod, rows: [...rows.values()], demo: true };
 }

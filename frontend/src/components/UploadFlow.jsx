@@ -2,9 +2,7 @@
 
 /**
  * Alur upload -> ekstraksi -> edit -> simpan.
- * Pola dropzone (drag & drop, preview, validasi tipe/ukuran, paste)
- * diadaptasi dari komponen "File Dropzone" di 21st.dev; material dan
- * warnanya diganti liquid glass StrukKu. Lihat README untuk atribusi.
+ * Pola dropzone: drag & drop, preview, validasi tipe/ukuran, paste.
  */
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -183,10 +181,10 @@ export default function UploadFlow() {
             <span className={`badge${mode === "ai" ? " is-ai" : ""}`}>
               <span className="dot" aria-hidden="true" />
               {mode === "ai"
-                ? "Hasil ekstraksi AI (Gemini)"
+                ? "Hasil ekstraksi AI"
                 : mode === "demo"
-                  ? "Mode demo — hasil contoh, belum bisa disimpan"
-                  : "Mode contoh — isi GEMINI_API_KEY untuk ekstraksi AI asli"}
+                  ? "Mode data contoh — hasil contoh, belum bisa disimpan"
+                  : "Mode ekstraksi contoh berlabel"}
             </span>
           </p>
 

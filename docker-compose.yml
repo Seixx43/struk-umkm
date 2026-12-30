@@ -19,6 +19,9 @@ services:
       DATABASE_URL: postgres://strukku:strukku@postgres:5432/strukku?sslmode=disable
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       PORT: "8080"
+      CORS_ORIGIN: http://localhost:3000
+      COOKIE_SECURE: "false"
+      SEED_DEMO: "${SEED_DEMO:-true}"
     ports:
       - "8080:8080"
     depends_on:

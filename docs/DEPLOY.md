@@ -12,7 +12,10 @@ deploy nanti. Tidak ada layanan yang sudah dibuat dan tidak ada biaya.
 | PostgreSQL | Neon Free | tidak ada berkas; connection string masuk sebagai secret |
 
 Kode tidak perlu diubah: backend membaca `PORT` dan `DATABASE_URL`,
-migrasi jalan otomatis saat start, frontend membaca `NEXT_PUBLIC_API_URL`.
+migrasi (termasuk `0002_saas.sql`) jalan otomatis saat start, frontend
+membaca `NEXT_PUBLIC_API_URL`. Karena frontend dan backend beda origin,
+cookie sesi cross-origin membutuhkan `CORS_ORIGIN` + `COOKIE_SECURE`
+di bawah ini — tanpa keduanya login akan gagal di browser.
 
 ## Environment variable (diisi saat deploy, jangan commit nilainya)
 
@@ -20,6 +23,14 @@ Backend (Render):
 - `DATABASE_URL` — wajib, connection string Neon (dengan `sslmode=require`).
 - `GEMINI_API_KEY` — opsional; kosong = mode contoh berlabel.
 - `GEMINI_MODEL` — sudah diisi `gemini-2.5-flash` di `render.yaml`.
+- `CORS_ORIGIN` — wajib di produksi: URL Vercel persis, contoh
+  `https://strukku.vercel.app` (tanpa garis miring akhir). Diisi manual
+  setelah URL Vercel diketahui; bisa beberapa origin dipisah koma.
+- `COOKIE_SECURE` — sudah `true` di `render.yaml` (cookie sesi menjadi
+  `SameSite=None; Secure` untuk cross-origin HTTPS).
+- `SEED_DEMO` — sudah `true` di `render.yaml`: membuat akun demo publik
+  demo@strukku.id / demo12345 dengan workspace contoh. Ubah ke `false`
+  bila demo publik tidak diinginkan.
 
 Frontend (Vercel):
 - `NEXT_PUBLIC_API_URL` — URL publik backend Render, contoh
@@ -33,9 +44,12 @@ Frontend (Vercel):
    Cek `https://<url-render>/api/health` menjawab OK.
 3. Di Vercel, import repo ini dengan root directory `frontend`,
    isi `NEXT_PUBLIC_API_URL` dengan URL Render, lalu deploy.
-4. Verifikasi end-to-end di link publik: upload struk contoh, simpan,
-   cek dashboard berubah, export CSV — memastikan benar-benar menulis
-   ke database, bukan mode demo.
+4. Isi `CORS_ORIGIN` di Render dengan URL Vercel hasil langkah 3,
+   lalu redeploy backend agar cookie sesi diterima browser.
+5. Verifikasi end-to-end di link publik: masuk sebagai demo
+   (demo@strukku.id), upload struk contoh, simpan, setujui transaksi
+   pending, cek dashboard berubah, export CSV — memastikan benar-benar
+   menulis ke database, bukan mode data contoh.
 
 ## Catatan jujur batas gratis
 

@@ -1,92 +1,142 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useRequireAuth } from "@/components/AuthProvider";
 import TransactionList from "@/components/TransactionList";
-import { csvExportUrl, listTransactions } from "@/lib/api";
+import { downloadCsv, listTransactions, reviewTransaction } from "@/lib/api";
 import { CATEGORIES, formatRupiah } from "@/lib/format";
 
-export const dynamic = "force-dynamic";
-export const metadata = { title: "Transaksi — StrukKu" };
+export default function TransactionsPage() {
+  const auth = useRequireAuth();
+  const [filter, setFilter] = useState({ month: "", category: "", q: "", status: "" });
+  const [applied, setApplied] = useState(filter);
+  const [transactions, setTransactions] = useState([]);
+  const [error, setError] = useState("");
+  const [busyId, setBusyId] = useState("");
+  const [csvBusy, setCsvBusy] = useState(false);
 
-export default async function TransactionsPage({ searchParams }) {
-  const params = await searchParams;
-  const filter = {
-    month: params.month || "",
-    category: params.category || "",
-    q: params.q || "",
-  };
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      const result = await listTransactions(applied);
+      setTransactions(result.transactions);
+    } catch (err) {
+      setError(err.message);
+    }
+  }, [applied]);
 
-  let transactions = [];
-  let demo = false;
-  let error = null;
-  try {
-    const result = await listTransactions(filter);
-    transactions = result.transactions;
-    demo = Boolean(result.demo);
-  } catch (err) {
-    error = err.message;
+  useEffect(() => {
+    if (!auth.loading && (auth.user || auth.sampleMode)) load();
+  }, [auth.loading, auth.user, auth.sampleMode, auth.workspaceVersion, load]);
+
+  async function handleReview(tx, approve) {
+    setBusyId(tx.id);
+    setError("");
+    try {
+      await reviewTransaction(tx.id, approve);
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId("");
+    }
   }
+
+  async function handleCsv() {
+    setCsvBusy(true);
+    setError("");
+    try {
+      await downloadCsv(applied);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCsvBusy(false);
+    }
+  }
+
   const total = transactions.reduce((sum, tx) => sum + tx.total, 0);
 
   return (
     <>
       <section className="hero">
         <h1>Semua transaksi</h1>
-        <p>Filter per bulan, kategori, atau nama merchant, lalu ekspor ke CSV untuk pembukuan.</p>
+        <p>
+          Filter per bulan, kategori, status review, atau nama merchant, lalu
+          ekspor CSV untuk pembukuan (CSV hanya berisi transaksi disetujui).
+        </p>
       </section>
 
       <section className="glass panel" aria-labelledby="daftar-transaksi">
-        <h2 id="daftar-transaksi" className="sr-only">
-          Daftar transaksi
-        </h2>
-        <form className="filter-bar" method="get">
+        <h2 id="daftar-transaksi" className="sr-only">Daftar transaksi</h2>
+        <form
+          className="filter-bar"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setApplied(filter);
+          }}
+        >
           <label className="field">
             <span>Bulan</span>
-            <input type="month" name="month" defaultValue={filter.month} />
+            <input type="month" value={filter.month}
+              onChange={(event) => setFilter({ ...filter, month: event.target.value })} />
           </label>
           <label className="field">
             <span>Kategori</span>
-            <select name="category" defaultValue={filter.category}>
+            <select value={filter.category}
+              onChange={(event) => setFilter({ ...filter, category: event.target.value })}>
               <option value="">Semua kategori</option>
               {CATEGORIES.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
+                <option key={value} value={value}>{label}</option>
               ))}
             </select>
           </label>
           <label className="field">
-            <span>Merchant</span>
-            <input type="text" name="q" placeholder="cth. Sinar Jaya" defaultValue={filter.q} />
+            <span>Status</span>
+            <select value={filter.status}
+              onChange={(event) => setFilter({ ...filter, status: event.target.value })}>
+              <option value="">Semua status</option>
+              <option value="pending">Menunggu review</option>
+              <option value="approved">Disetujui</option>
+              <option value="rejected">Ditolak</option>
+            </select>
           </label>
-          <button type="submit" className="btn btn-primary">
-            Terapkan filter
-          </button>
-          {demo ? (
-            <span className="btn btn-ghost" aria-disabled="true" title="Butuh backend">
-              Ekspor CSV (butuh backend)
+          <label className="field">
+            <span>Merchant</span>
+            <input type="text" placeholder="cth. Sinar Jaya" value={filter.q}
+              onChange={(event) => setFilter({ ...filter, q: event.target.value })} />
+          </label>
+          <button type="submit" className="btn btn-primary">Terapkan filter</button>
+          {auth.sampleMode ? (
+            <span className="btn btn-ghost" aria-disabled="true" title="Butuh akun">
+              Ekspor CSV (butuh akun)
             </span>
           ) : (
-            <a className="btn btn-ghost" href={csvExportUrl(filter)}>
-              Ekspor CSV
-            </a>
+            <button type="button" className="btn btn-ghost" disabled={csvBusy} onClick={handleCsv}>
+              {csvBusy ? "Menyiapkan…" : "Ekspor CSV"}
+            </button>
           )}
         </form>
 
-        {demo && (
+        {auth.sampleMode && (
           <p className="warn-box" role="status" style={{ marginBottom: 18 }}>
-            Mode demo — backend belum terhubung, daftar di bawah ini data contoh
-            dan belum tersimpan di database.
+            Mode data contoh — daftar di bawah ini contoh berlabel demo dan
+            tidak tersimpan di database.
           </p>
         )}
 
         {error ? (
-          <p className="error-box" role="alert">
-            Backend belum terhubung: {error}
-          </p>
+          <p className="error-box" role="alert">{error}</p>
         ) : (
           <>
             <p className="sub" aria-live="polite">
               {transactions.length} transaksi · total {formatRupiah(total)}
             </p>
-            <TransactionList transactions={transactions} />
+            <TransactionList
+              transactions={transactions}
+              canReview={auth.canReview && !auth.sampleMode}
+              onReview={handleReview}
+              busyId={busyId}
+            />
           </>
         )}
       </section>

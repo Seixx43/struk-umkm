@@ -1,9 +1,15 @@
 package service
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/Seixx43/struk-umkm/backend/internal/domain"
+	"github.com/Seixx43/struk-umkm/backend/internal/repository"
 )
 
 // Tanggal seed relatif terhadap hari ini (bulan berjalan dan bulan lalu)
@@ -103,4 +109,105 @@ func seedExtractions() []domain.Extraction {
 			PaymentMethod: "QRIS", Category: domain.CategoryPeralatan,
 		},
 	}
+}
+
+// --- Seed demo (SEED_DEMO=true) ---
+//
+// Akun demo publik yang disengaja untuk portofolio:
+// demo@strukku.id / demo12345. Hanya dibuat bila SEED_DEMO=true,
+// tidak pernah otomatis di produksi. Idempoten: ID tetap, dan
+// transaksi contoh hanya ditambah bila workspace demo masih kosong.
+
+const (
+	DemoEmail       = "demo@strukku.id"
+	DemoPassword    = "demo12345"
+	demoUserID      = "10000000-0000-4000-8000-000000000001"
+	demoWorkspaceID = "10000000-0000-4000-8000-000000000002"
+	demoBudgetID    = "10000000-0000-4000-8000-000000000003"
+)
+
+func (s *Service) SeedDemo(ctx context.Context) error {
+	user, err := s.repo.GetUserByEmail(ctx, DemoEmail)
+	if errors.Is(err, repository.ErrNotFound) {
+		hash, hashErr := bcrypt.GenerateFromPassword([]byte(DemoPassword), bcrypt.DefaultCost)
+		if hashErr != nil {
+			return hashErr
+		}
+		user, err = s.repo.CreateUser(ctx, domain.User{
+			ID: demoUserID, Name: "Demo StrukKu", Email: DemoEmail,
+			PasswordHash: string(hash),
+		})
+		if errors.Is(err, repository.ErrConflict) {
+			user, err = s.repo.GetUserByEmail(ctx, DemoEmail)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("seed user demo: %w", err)
+	}
+
+	if _, err := s.repo.GetWorkspace(ctx, demoWorkspaceID); errors.Is(err, repository.ErrNotFound) {
+		if _, err := s.repo.CreateWorkspace(ctx, domain.Workspace{
+			ID: demoWorkspaceID, Name: "Dapur Contoh (Demo)",
+		}, user.ID); err != nil && !errors.Is(err, repository.ErrConflict) {
+			return fmt.Errorf("seed workspace demo: %w", err)
+		}
+	} else if err != nil {
+		return err
+	}
+	// Pastikan user demo owner workspace demo (mis. workspace sudah ada
+	// dari run sebelumnya tapi membership terhapus manual).
+	if _, err := s.repo.GetMembership(ctx, demoWorkspaceID, user.ID); errors.Is(err, repository.ErrNotFound) {
+		if err := s.repo.AddMember(ctx, demoWorkspaceID, user.ID, domain.RoleOwner); err != nil &&
+			!errors.Is(err, repository.ErrConflict) {
+			return err
+		}
+	}
+
+	existing, err := s.repo.ListTransactions(ctx, demoWorkspaceID, repository.Filter{})
+	if err != nil {
+		return err
+	}
+	if len(existing) == 0 {
+		now := time.Now()
+		for i, extraction := range seedExtractions() {
+			status := domain.StatusApproved
+			// Dua transaksi bulan berjalan dibiarkan pending supaya
+			// antrean approval langsung terlihat di demo.
+			if i == 1 || i == 4 {
+				status = domain.StatusPending
+			}
+			tx := domain.Transaction{
+				ID:          fmt.Sprintf("10000000-0000-4000-8000-%012d", 100+i),
+				Extraction:  extraction,
+				Source:      "contoh",
+				WorkspaceID: demoWorkspaceID,
+				CreatedBy:   user.ID,
+				Status:      status,
+				CreatedAt:   now,
+			}
+			if status == domain.StatusApproved {
+				tx.ReviewedBy = user.ID
+				tx.ReviewedAt = &now
+			}
+			if _, err := s.repo.CreateTransaction(ctx, tx); err != nil &&
+				!errors.Is(err, repository.ErrConflict) {
+				return fmt.Errorf("seed transaksi demo: %w", err)
+			}
+		}
+	}
+
+	period := time.Now().Format("2006-01")
+	budgets, err := s.repo.ListBudgets(ctx, demoWorkspaceID, period)
+	if err != nil {
+		return err
+	}
+	if len(budgets) == 0 {
+		if _, err := s.repo.CreateBudget(ctx, domain.Budget{
+			ID: demoBudgetID, WorkspaceID: demoWorkspaceID,
+			Category: domain.CategoryBahanBaku, Period: period, LimitAmount: 1500000,
+		}); err != nil && !errors.Is(err, repository.ErrConflict) {
+			return fmt.Errorf("seed budget demo: %w", err)
+		}
+	}
+	return nil
 }
