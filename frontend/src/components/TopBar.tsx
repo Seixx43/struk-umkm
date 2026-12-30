@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
@@ -24,6 +24,10 @@ export default function TopBar() {
     selectWorkspace, logout, exitSampleMode,
   } = useAuth();
   const signedIn = Boolean(user) || sampleMode;
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // Tutup menu mobile setiap pindah halaman.
+  useEffect(() => { setMenuOpen(false); }, [pathname]);
 
   function navLink(href: string, label: string): ReactNode {
     return (
@@ -43,6 +47,20 @@ export default function TopBar() {
         </span>
       </Link>
 
+      <button
+        type="button"
+        className="nav-toggle"
+        aria-expanded={menuOpen}
+        aria-controls="topbar-menu"
+        aria-label={menuOpen ? "Tutup menu navigasi" : "Buka menu navigasi"}
+        onClick={() => setMenuOpen((open) => !open)}
+      >
+        <span aria-hidden="true" />
+        <span aria-hidden="true" />
+        <span aria-hidden="true" />
+      </button>
+
+      <div id="topbar-menu" className={`topbar-menu${menuOpen ? " is-open" : ""}`}>
       {signedIn && (
         <nav className="nav" aria-label="Navigasi utama">
           {navLink("/", "Dashboard")}
@@ -102,6 +120,7 @@ export default function TopBar() {
             </Link>
           </>
         )}
+      </div>
       </div>
     </header>
   );
