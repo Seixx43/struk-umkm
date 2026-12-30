@@ -1,7 +1,8 @@
-# Deploy StrukKu versi penuh (gratis) — konfigurasi siap, belum dijalankan
+# Deploy StrukKu versi penuh (gratis) — langkah terakhir, belum dijalankan
 
-Disiapkan 25 Desember 2026 atas pilihan pemilik repo: konfigurasi dulu,
-deploy nanti. Tidak ada layanan yang sudah dibuat dan tidak ada biaya.
+Atas pilihan pemilik repo (30 Desember 2026): semua fitur diselesaikan
+dulu, deploy adalah langkah terakhir. Tidak ada layanan yang sudah
+dibuat dan tidak ada biaya.
 
 ## Susunan
 
@@ -12,7 +13,7 @@ deploy nanti. Tidak ada layanan yang sudah dibuat dan tidak ada biaya.
 | PostgreSQL | Neon Free | tidak ada berkas; connection string masuk sebagai secret |
 
 Kode tidak perlu diubah: backend membaca `PORT` dan `DATABASE_URL`,
-migrasi (termasuk `0002_saas.sql`) jalan otomatis saat start, frontend
+migrasi (termasuk `0002_saas.sql` dan `0003_phase2.sql`) jalan otomatis saat start, frontend
 membaca `NEXT_PUBLIC_API_URL`. Karena frontend dan backend beda origin,
 cookie sesi cross-origin membutuhkan `CORS_ORIGIN` + `COOKIE_SECURE`
 di bawah ini — tanpa keduanya login akan gagal di browser.
@@ -31,6 +32,13 @@ Backend (Render):
 - `SEED_DEMO` — sudah `true` di `render.yaml`: membuat akun demo publik
   demo@strukku.id / demo12345 dengan workspace contoh. Ubah ke `false`
   bila demo publik tidak diinginkan.
+- `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`,
+  `S3_REGION` — penyimpanan foto struk S3-compatible (mis. Cloudflare
+  R2 free / Supabase Storage). Sangat disarankan diisi: filesystem
+  Render free bersifat ephemeral, jadi foto dengan driver lokal hilang
+  saat service restart. Kosong = driver lokal sementara.
+- `WORKER_ENABLED` / `WORKER_POLL_MS` — worker antrean ekstraksi dalam
+  proses backend (sudah `true` / `500` di `render.yaml`).
 
 Frontend (Vercel):
 - `NEXT_PUBLIC_API_URL` — URL publik backend Render, contoh
@@ -47,9 +55,24 @@ Frontend (Vercel):
 4. Isi `CORS_ORIGIN` di Render dengan URL Vercel hasil langkah 3,
    lalu redeploy backend agar cookie sesi diterima browser.
 5. Verifikasi end-to-end di link publik: masuk sebagai demo
-   (demo@strukku.id), upload struk contoh, simpan, setujui transaksi
-   pending, cek dashboard berubah, export CSV — memastikan benar-benar
-   menulis ke database, bukan mode data contoh.
+   (demo@strukku.id), upload struk contoh (job antre → selesai),
+   simpan, setujui transaksi pending, cek dashboard berubah, foto
+   struk tampil di detail, export CSV dan PDF, buat tautan undangan
+   dan terima dengan akun kedua — memastikan benar-benar menulis ke
+   database, bukan mode data contoh.
+
+## Checklist pra-deploy
+
+- [ ] CI hijau (backend + PostgreSQL integration, frontend
+      lint/typecheck/build) — file `.github/workflows/ci.yml` harus
+      sudah ada di GitHub (ditambahkan manual lewat web bila aplikasi
+      integrasi tidak punya izin workflow).
+- [ ] Akun Neon, Render, Vercel siap login (pemilik repo).
+- [ ] Bucket S3-compatible untuk foto struk dibuat + access key siap
+      (atau terima risiko foto hilang di filesystem ephemeral).
+- [ ] `GEMINI_API_KEY` siap bila ingin ekstraksi AI asli; tanpa itu
+      mode contoh berlabel.
+- [ ] Keputusan `SEED_DEMO` (demo publik demo@strukku.id) ya/tidak.
 
 ## Catatan jujur batas gratis
 

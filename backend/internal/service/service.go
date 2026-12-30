@@ -7,21 +7,87 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"sort"
 	"time"
 
 	"github.com/Seixx43/struk-umkm/backend/internal/domain"
 	"github.com/Seixx43/struk-umkm/backend/internal/extractor"
 	"github.com/Seixx43/struk-umkm/backend/internal/repository"
+	"github.com/Seixx43/struk-umkm/backend/internal/storage"
 )
 
 type Service struct {
 	repo      repository.Repository
 	extractor extractor.Extractor
+	storage   storage.Storage
+	// Now adalah jam yang bisa disuntik untuk pengujian (mis. expiry
+	// undangan). Nil berarti time.Now.
+	Now func() time.Time
+	// Logger opsional untuk kegagalan best-effort (hapus objek struk,
+	// worker). Nil berarti slog.Default().
+	Logger *slog.Logger
 }
 
+// New membuat service dengan penyimpanan struk lokal di direktori
+// sementara, supaya test dan pemakaian sederhana tidak mengotori
+// repo. Produksi memakai NewWithStorage dengan storage dari env.
 func New(repo repository.Repository, ext extractor.Extractor) *Service {
-	return &Service{repo: repo, extractor: ext}
+	dir, err := os.MkdirTemp("", "strukku-receipts-*")
+	if err != nil {
+		dir = "./data/receipts"
+	}
+	local, err := storage.NewLocal(dir)
+	if err != nil {
+		// Direktori sementara hampir tidak pernah gagal dibuat;
+		// bila gagal, Put akan melaporkan galatnya saat dipakai.
+		local, _ = storage.NewLocal(os.TempDir())
+	}
+	return NewWithStorage(repo, ext, local)
+}
+
+func NewWithStorage(repo repository.Repository, ext extractor.Extractor, store storage.Storage) *Service {
+	return &Service{repo: repo, extractor: ext, storage: store}
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Service) log() *slog.Logger {
+	if s.Logger != nil {
+		return s.Logger
+	}
+	return slog.Default()
+}
+
+// StorageKind untuk log startup ("lokal" / "s3").
+func (s *Service) StorageKind() string { return s.storage.Kind() }
+
+// isUUID memeriksa format UUID kanonis. ID dari klien yang bukan
+// UUID diperlakukan sebagai tidak ditemukan (404), bukan galat
+// database 500 saat dibandingkan ke kolom UUID PostgreSQL.
+func isUUID(id string) bool {
+	if len(id) != 36 {
+		return false
+	}
+	for i, c := range id {
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (s *Service) Mode() extractor.Mode { return s.extractor.Mode() }
@@ -40,7 +106,7 @@ func (s *Service) Extract(ctx context.Context, file extractor.File) (ExtractResu
 	return ExtractResult{
 		Mode:       s.extractor.Mode(),
 		Extraction: extraction,
-		Warnings:   extraction.Warnings(time.Now()),
+		Warnings:   extraction.Warnings(s.now()),
 	}, nil
 }
 
@@ -59,6 +125,9 @@ func (s *Service) ListTransactions(ctx context.Context, actor Actor, filter repo
 }
 
 func (s *Service) GetTransaction(ctx context.Context, actor Actor, id string) (domain.Transaction, error) {
+	if !isUUID(id) {
+		return domain.Transaction{}, repository.ErrNotFound
+	}
 	return s.repo.GetTransaction(ctx, actor.WorkspaceID, id)
 }
 
@@ -70,10 +139,21 @@ func normalizeSource(source string) string {
 }
 
 func (s *Service) CreateTransaction(ctx context.Context, actor Actor, extraction domain.Extraction, source string) (domain.Transaction, error) {
+	return s.CreateTransactionFromJob(ctx, actor, extraction, source, "")
+}
+
+// CreateTransactionFromJob seperti CreateTransaction, plus opsional
+// melekatkan gambar struk asli dari job ekstraksi yang sudah done.
+//
+// Keputusan desain: gambar DISALIN ke objek tersendiri per transaksi
+// (receipts/<workspaceID>/<transactionID>.<ext>), bukan berbagi kunci
+// job. Jadi job yang sama boleh dipakai dua transaksi, dan menghapus
+// satu transaksi tidak pernah merusak gambar transaksi lainnya.
+func (s *Service) CreateTransactionFromJob(ctx context.Context, actor Actor, extraction domain.Extraction, source, extractionJobID string) (domain.Transaction, error) {
 	if err := extraction.Validate(); err != nil {
 		return domain.Transaction{}, err
 	}
-	now := time.Now()
+	now := s.now()
 	tx := domain.Transaction{
 		ID:          newUUID(),
 		Extraction:  extraction,
@@ -89,8 +169,41 @@ func (s *Service) CreateTransaction(ctx context.Context, actor Actor, extraction
 	} else {
 		tx.Status = domain.StatusPending
 	}
+
+	if extractionJobID != "" {
+		if !isUUID(extractionJobID) {
+			return domain.Transaction{}, repository.ErrNotFound
+		}
+		// Job workspace lain terlihat persis seperti tidak ada (404).
+		job, err := s.repo.GetJob(ctx, actor.WorkspaceID, extractionJobID)
+		if err != nil {
+			return domain.Transaction{}, err
+		}
+		if job.Status != domain.JobDone {
+			return domain.Transaction{}, fmt.Errorf(
+				"%w: ekstraksi struk belum selesai (status %s), tunggu sampai selesai sebelum menyimpan transaksi",
+				ErrConflict, job.Status)
+		}
+		data, _, err := s.storage.Get(ctx, job.StorageKey)
+		if err != nil {
+			return domain.Transaction{}, fmt.Errorf("membaca gambar struk dari penyimpanan: %w", err)
+		}
+		key := receiptKey(actor.WorkspaceID, tx.ID, job.ContentType)
+		if err := s.storage.Put(ctx, key, job.ContentType, data); err != nil {
+			return domain.Transaction{}, fmt.Errorf("menyimpan gambar struk: %w", err)
+		}
+		tx.ReceiptKey = key
+		tx.ReceiptContentType = job.ContentType
+		tx.ReceiptSize = int64(len(data))
+		tx.ExtractionJobID = job.ID
+	}
+
 	created, err := s.repo.CreateTransaction(ctx, tx)
 	if err != nil {
+		if tx.ReceiptKey != "" {
+			// Jangan tinggalkan objek yatim bila simpan DB gagal.
+			_ = s.storage.Delete(ctx, tx.ReceiptKey)
+		}
 		return domain.Transaction{}, err
 	}
 	s.audit(ctx, actor.WorkspaceID, actor.User.ID, "transaction.create", "transaction",
@@ -98,10 +211,62 @@ func (s *Service) CreateTransaction(ctx context.Context, actor Actor, extraction
 	return created, nil
 }
 
+func receiptKey(workspaceID, transactionID, contentType string) string {
+	return "receipts/" + workspaceID + "/" + transactionID + extensionFor(contentType)
+}
+
+func extensionFor(contentType string) string {
+	switch contentType {
+	case "image/jpeg":
+		return ".jpg"
+	case "image/png":
+		return ".png"
+	case "image/webp":
+		return ".webp"
+	default:
+		return ".bin"
+	}
+}
+
+// Receipt adalah gambar struk asli satu transaksi.
+type Receipt struct {
+	Data        []byte
+	ContentType string
+	Filename    string
+}
+
+// GetReceipt mengambil gambar struk transaksi, ter-scope workspace:
+// transaksi workspace lain dan transaksi tanpa gambar sama-sama 404.
+func (s *Service) GetReceipt(ctx context.Context, actor Actor, transactionID string) (Receipt, error) {
+	tx, err := s.GetTransaction(ctx, actor, transactionID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if tx.ReceiptKey == "" {
+		return Receipt{}, repository.ErrNotFound
+	}
+	data, storedType, err := s.storage.Get(ctx, tx.ReceiptKey)
+	if errors.Is(err, storage.ErrNotFound) {
+		return Receipt{}, repository.ErrNotFound
+	}
+	if err != nil {
+		return Receipt{}, err
+	}
+	contentType := tx.ReceiptContentType
+	if contentType == "" {
+		contentType = storedType
+	}
+	return Receipt{
+		Data:        data,
+		ContentType: contentType,
+		Filename:    "struk-" + tx.ID + extensionFor(contentType),
+	}, nil
+}
+
 // UpdateTransaction: owner/admin boleh mengubah transaksi apa pun;
 // staff hanya transaksi pending miliknya sendiri.
 func (s *Service) UpdateTransaction(ctx context.Context, actor Actor, id string, extraction domain.Extraction, source string) (domain.Transaction, error) {
-	existing, err := s.repo.GetTransaction(ctx, actor.WorkspaceID, id)
+	existing, err := s.GetTransaction(ctx, actor, id)
 	if err != nil {
 		return domain.Transaction{}, err
 	}
@@ -128,7 +293,7 @@ func (s *Service) ReviewTransaction(ctx context.Context, actor Actor, id string,
 	if !actor.Role.CanReview() {
 		return domain.Transaction{}, ErrForbidden
 	}
-	tx, err := s.repo.GetTransaction(ctx, actor.WorkspaceID, id)
+	tx, err := s.GetTransaction(ctx, actor, id)
 	if err != nil {
 		return domain.Transaction{}, err
 	}
@@ -158,7 +323,7 @@ func (s *Service) ReviewTransaction(ctx context.Context, actor Actor, id string,
 // DeleteTransaction: owner/admin boleh menghapus apa pun; staff hanya
 // transaksi pending miliknya sendiri.
 func (s *Service) DeleteTransaction(ctx context.Context, actor Actor, id string) error {
-	existing, err := s.repo.GetTransaction(ctx, actor.WorkspaceID, id)
+	existing, err := s.GetTransaction(ctx, actor, id)
 	if err != nil {
 		return err
 	}
@@ -168,6 +333,14 @@ func (s *Service) DeleteTransaction(ctx context.Context, actor Actor, id string)
 	}
 	if err := s.repo.DeleteTransaction(ctx, actor.WorkspaceID, id); err != nil {
 		return err
+	}
+	if existing.ReceiptKey != "" {
+		// Best-effort: objek salinan milik transaksi ini saja, jadi
+		// aman dihapus; kegagalan dicatat, tidak membatalkan hapus.
+		if err := s.storage.Delete(ctx, existing.ReceiptKey); err != nil {
+			s.log().Error("menghapus gambar struk gagal",
+				"transaction_id", id, "error", err)
+		}
 	}
 	s.audit(ctx, actor.WorkspaceID, actor.User.ID, "transaction.delete", "transaction", id, existing.Merchant)
 	return nil

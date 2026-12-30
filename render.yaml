@@ -22,3 +22,20 @@ services:
         value: "true"
       - key: SEED_DEMO
         value: "true"
+      # Foto struk: filesystem Render free ephemeral, jadi isi S3_*
+      # (S3-compatible, mis. Cloudflare R2) agar foto tidak hilang
+      # saat service restart. Kosong = driver lokal sementara.
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: WORKER_ENABLED
+        value: "true"
+      - key: WORKER_POLL_MS
+        value: "500"

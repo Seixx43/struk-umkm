@@ -4,6 +4,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -135,6 +136,26 @@ type Transaction struct {
 	ReviewedBy  string     `json:"reviewedBy,omitempty"`
 	ReviewedAt  *time.Time `json:"reviewedAt,omitempty"`
 	CreatedAt   time.Time  `json:"createdAt"`
+	// ReceiptKey adalah kunci objek gambar struk asli di storage.
+	// Tidak pernah diekspos ke JSON: klien mengakses gambar lewat
+	// GET /api/transactions/{id}/receipt yang ter-scope workspace.
+	ReceiptKey         string `json:"-"`
+	ReceiptContentType string `json:"receiptContentType"`
+	ReceiptSize        int64  `json:"receiptSize"`
+	ExtractionJobID    string `json:"extractionJobId,omitempty"`
+}
+
+// HasReceipt melaporkan apakah transaksi punya gambar struk tersimpan.
+func (t Transaction) HasReceipt() bool { return t.ReceiptKey != "" }
+
+// MarshalJSON menambahkan hasReceipt turunan dari ReceiptKey, supaya
+// flag itu selalu konsisten dengan kunci yang tersimpan.
+func (t Transaction) MarshalJSON() ([]byte, error) {
+	type Alias Transaction
+	return json.Marshal(struct {
+		*Alias
+		HasReceipt bool `json:"hasReceipt"`
+	}{Alias: (*Alias)(&t), HasReceipt: t.HasReceipt()})
 }
 
 func (t Transaction) Month() string {
@@ -268,4 +289,61 @@ type Budget struct {
 	LimitAmount Rupiah    `json:"limitAmount"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// --- Phase 2: undangan, antrean ekstraksi ---
+
+// Invite adalah undangan bergabung ke workspace via tautan token.
+// Hanya hash SHA-256 token yang disimpan; token mentah ditampilkan
+// sekali saat undangan dibuat dan tidak bisa dipulihkan sesudahnya.
+type Invite struct {
+	ID          string     `json:"id"`
+	WorkspaceID string     `json:"workspaceId"`
+	Email       string     `json:"email"`
+	Role        Role       `json:"role"`
+	TokenHash   string     `json:"-"`
+	ExpiresAt   time.Time  `json:"expiresAt"`
+	AcceptedAt  *time.Time `json:"acceptedAt,omitempty"`
+	RevokedAt   *time.Time `json:"revokedAt,omitempty"`
+	CreatedBy   string     `json:"createdBy"`
+	CreatedAt   time.Time  `json:"createdAt"`
+}
+
+// Pending: belum diterima, belum dicabut, belum kedaluwarsa pada now.
+func (i Invite) Pending(now time.Time) bool {
+	return i.AcceptedAt == nil && i.RevokedAt == nil && now.Before(i.ExpiresAt)
+}
+
+type JobStatus string
+
+const (
+	JobQueued     JobStatus = "queued"
+	JobProcessing JobStatus = "processing"
+	JobDone       JobStatus = "done"
+	JobFailed     JobStatus = "failed"
+)
+
+func (s JobStatus) Valid() bool {
+	return s == JobQueued || s == JobProcessing || s == JobDone || s == JobFailed
+}
+
+// ExtractionJob adalah satu pekerjaan ekstraksi struk di antrean.
+// Gambar asli disimpan di storage (StorageKey tidak diekspos);
+// Result berisi JSON {mode, extraction, warnings} saat done.
+type ExtractionJob struct {
+	ID           string          `json:"id"`
+	WorkspaceID  string          `json:"workspaceId"`
+	CreatedBy    string          `json:"createdBy"`
+	Status       JobStatus       `json:"status"`
+	StorageKey   string          `json:"-"`
+	ContentType  string          `json:"contentType"`
+	SizeBytes    int64           `json:"sizeBytes"`
+	OriginalName string          `json:"originalName,omitempty"`
+	Result       json.RawMessage `json:"result,omitempty"`
+	Error        string          `json:"error,omitempty"`
+	Attempts     int             `json:"attempts"`
+	CreatedAt    time.Time       `json:"createdAt"`
+	UpdatedAt    time.Time       `json:"updatedAt"`
+	StartedAt    *time.Time      `json:"startedAt,omitempty"`
+	FinishedAt   *time.Time      `json:"finishedAt,omitempty"`
 }

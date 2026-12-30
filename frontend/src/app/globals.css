@@ -374,3 +374,27 @@ dialog.confirm::backdrop { background: rgba(4, 32, 27, 0.55); backdrop-filter: b
 .member-row:last-child { border-bottom: none; }
 .member-actions { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .member-actions select { width: auto; padding: 8px 10px; }
+
+/* ---------- Undangan & foto struk ---------- */
+.invite-link-box {
+  border: 1px solid rgba(15, 118, 110, 0.45);
+  background: rgba(240, 253, 250, 0.92);
+  color: #134e4a;
+  border-radius: 14px;
+  padding: 14px 16px;
+  line-height: 1.55;
+  margin-top: 18px;
+}
+.invite-link-box p { margin: 0 0 12px; }
+.invite-link-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.invite-link-row input { flex: 1 1 280px; width: auto; font-size: 0.9rem; }
+.receipt-block { margin: 22px 0; }
+.receipt-block h3 { margin-bottom: 12px; }
+.receipt-img {
+  display: block;
+  max-width: min(100%, 460px);
+  height: auto;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 26px rgba(3, 24, 20, 0.22);
+}

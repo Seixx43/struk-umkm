@@ -3,13 +3,15 @@
 Foto struk belanja, StrukKu mengubahnya menjadi catatan pengeluaran
 terstruktur: merchant, tanggal, item, pajak, diskon, total, metode
 pembayaran, dan kategori. Dibangun sebagai proyek portofolio full-stack:
-**frontend Next.js (JavaScript) → API Go → PostgreSQL**, dengan ekstraksi
+**frontend Next.js + TypeScript → API Go → PostgreSQL**, dengan ekstraksi
 AI Gemini vision yang bisa diganti provider-nya.
 
-Sejak Phase 1, StrukKu adalah **SaaS multi-tenant**: akun pengguna,
-workspace per bisnis, peran owner/admin/staff, alur approval transaksi,
-budget per kategori, dan audit log — dengan isolasi data antar-workspace
-yang diuji otomatis.
+StrukKu adalah **SaaS multi-tenant**: akun pengguna, workspace per
+bisnis, peran owner/admin/staff, undangan member via tautan token,
+alur approval transaksi, budget per kategori, audit log, foto struk
+tersimpan, antrean ekstraksi background, dan laporan bulanan PDF —
+dengan isolasi data antar-workspace yang diuji otomatis, termasuk
+terhadap PostgreSQL asli.
 
 ## Masalahnya
 
@@ -25,19 +27,21 @@ proses reimbursement sungguhan, bukan sekadar CRUD.
 ```
 ┌────────────────────┐   HTTP/JSON    ┌──────────────────────────────┐
 │ Frontend           │ ─────────────► │ Backend Go (stdlib net/http) │
-│ Next.js 15 (JSX)   │                │                              │
+│ Next.js 15 (TSX)   │                │                              │
 │ - Dashboard        │                │  httpapi → service → domain  │
-│ - Upload + review  │                │  auth/RBAC, approval, budget │
-│ - Member, budget   │                │      │            │          │
-│ - Audit log        │                │  extractor    repository     │
-└────────────────────┘                └──────┬────────────┬──────────┘
-                                             │            │
-                                  ┌──────────▼───┐  ┌─────▼────────┐
-                                  │ Gemini vision│  │ PostgreSQL   │
-                                  │ (free tier)  │  │ (pgx)        │
-                                  │ atau mode    │  │ transactions │
-                                  │ contoh       │  │ + items      │
-                                  └──────────────┘  └──────────────┘
+│ - Upload + review  │                │  auth/RBAC, undangan,        │
+│ - Member, budget   │                │  approval, budget, audit     │
+│ - Audit log        │                │      │        │        │     │
+└────────────────────┘                │  extractor worker  storage  │
+                                      │      │        │        │     │
+                                      └──────┼────────┼────────┼─────┘
+                                             │        │        │
+                                  ┌──────────▼──┐ ┌───▼─────┐ ┌▼────────────┐
+                                  │ Gemini      │ │PostgreSQL│ │ Foto struk  │
+                                  │ vision /    │ │  (pgx)   │ │ lokal / S3- │
+                                  │ mode contoh │ │ jobs,    │ │ compatible  │
+                                  │             │ │ invites  │ │ (SigV4)     │
+                                  └─────────────┘ └──────────┘ └─────────────┘
 ```
 
 ### Kenapa Go untuk backend?
@@ -57,7 +61,8 @@ proses reimbursement sungguhan, bukan sekadar CRUD.
 Data transaksi bersifat relasional (transaksi ↔ item) dan butuh query
 agregasi per bulan/kategori. PostgreSQL memberi integritas referensial
 (FK cascade), tipe `DATE` dan `BIGINT` yang tepat, serta index untuk filter.
-Skema di `backend/migrations/` (`0001_init.sql`, `0002_saas.sql`),
+Skema di `backend/migrations/` (`0001_init.sql`, `0002_saas.sql`,
+`0003_phase2.sql` untuk undangan, antrean ekstraksi, dan foto struk),
 dijalankan otomatis saat server start (embed FS, tercatat di
 `schema_migrations`, idempoten) — tanpa tool migrasi eksternal. Transaksi
 lama dari sebelum ada akun dipindahkan migrasi 0002 ke workspace legacy
@@ -97,8 +102,29 @@ menugaskannya manual ke workspace pengguna asli.
   (tidak pernah wildcard bersama cookie). Produksi cross-origin
   (Vercel → Render) memakai `COOKIE_SECURE=true` → cookie
   `SameSite=None; Secure`.
-- **Frontend JavaScript (JSX)** dengan JSDoc untuk bentuk data API, CSS biasa
-  dengan design tokens — tanpa Tailwind. Material visual "liquid glass":
+- **Undangan token**: owner/admin membuat tautan undangan sekali pakai
+  (berlaku 7 hari); database hanya menyimpan hash SHA-256 token, token
+  asli hanya tampil sekali saat dibuat. Penerima harus masuk dengan
+  email yang diundang; token kedaluwarsa/sudah dipakai/dicabut ditolak,
+  dan penerimaan atomik sehingga token yang sama tidak bisa dipakai dua
+  kali walau diklik bersamaan.
+- **Antrean ekstraksi**: upload tidak lagi menunggu AI di request yang
+  sama. `POST /api/extract` menyimpan foto, membuat job, dan menjawab
+  `202`; worker goroutine dalam proses backend mengklaim job
+  (`FOR UPDATE SKIP LOCKED` di PostgreSQL, jadi banyak worker tidak
+  memproses job yang sama), menjalankan extractor, dan menyimpan hasil
+  untuk di-review. Job gagal bisa di-retry maksimal 3 percobaan.
+- **Foto struk tersimpan**: abstraksi storage dengan driver lokal
+  (`RECEIPT_STORAGE_DIR`) dan driver S3-compatible (SigV4, stdlib saja,
+  mis. Cloudflare R2/Supabase Storage). Transaksi menyimpan salinan
+  objeknya sendiri; unduhan foto ter-scope workspace dan kunci storage
+  tidak pernah terekspos ke klien.
+- **Laporan PDF stdlib**: generator PDF minimal tanpa dependency
+  (Helvetica bawaan, multi-halaman, format `Rp1.500.000`), hanya
+  transaksi approved pada bulan terpilih.
+- **Frontend TypeScript strict** (`strict` + `noUncheckedIndexedAccess`,
+  model API bertipe di `src/lib/types.ts`, nol `any`/`ts-ignore`), CSS
+  biasa dengan design tokens — tanpa Tailwind. Material visual "liquid glass":
   panel kaca translusen di atas latar hijau tua, kontras teks tetap ≥ 4.5:1,
   fallback solid untuk browser tanpa `backdrop-filter` dan untuk
   `prefers-reduced-transparency`.
@@ -183,7 +209,14 @@ header `X-Workspace-ID` yang membership-nya valid.
 | GET/POST | `/api/workspaces` | Daftar / buat workspace |
 | GET/POST | `/api/members` | Daftar member / tambah user terdaftar by email (owner) |
 | PATCH/DELETE | `/api/members/{userId}` | Ubah peran / hapus member (owner; owner terakhir dilindungi) |
-| POST | `/api/extract` | Multipart `file` (JPG/PNG/WebP ≤ 5MB) → ekstraksi + peringatan. 413/415 |
+| POST | `/api/invites` | Buat undangan token 7 hari (owner/admin; admin tidak bisa memberi owner) |
+| GET/DELETE | `/api/invites` · `/api/invites/{id}` | Daftar undangan pending / cabut (owner/admin) |
+| POST | `/api/invites/accept` | Terima undangan dengan token (auth, email harus cocok) |
+| POST | `/api/extract` | Multipart `file` (JPG/PNG/WebP ≤ 5MB) → job antre (202). 413/415 |
+| GET | `/api/extract/jobs/{id}` | Status job + hasil ekstraksi saat done |
+| POST | `/api/extract/jobs/{id}/retry` | Ulangi job gagal (pembuat/owner/admin, maks 3×) |
+| GET | `/api/transactions/{id}/receipt` | Foto struk transaksi (ter-scope workspace) |
+| GET | `/api/reports/monthly?month=YYYY-MM` | Laporan bulanan PDF (approved saja) |
 | GET | `/api/transactions?month=&category=&q=&status=` | Daftar transaksi workspace aktif |
 | GET | `/api/transactions?format=csv` | Ekspor CSV (approved saja) |
 | POST | `/api/transactions` | Simpan transaksi (staff → pending, owner/admin → approved) |
@@ -204,14 +237,17 @@ backend/
   internal/domain/     model + validator + peringatan kewajaran
   internal/extractor/  interface Extractor, Gemini, Sample
   internal/repository/ interface, PostgreSQL (pgx), in-memory (test)
-  internal/service/    auth, RBAC, approval, budget, statistik, seed demo
+  internal/service/    auth, RBAC, undangan, antrean job + worker,
+                       approval, budget, statistik, laporan, seed demo
+  internal/storage/    foto struk: driver lokal + S3-compatible (SigV4)
+  internal/pdfreport/  generator laporan PDF (stdlib)
   internal/httpapi/    handler, CORS, logging, error JSON
   migrations/          SQL berversi (embed ke binary)
 frontend/
   src/app/             dashboard, login/register, upload, transaksi,
                        member, budget, audit
   src/components/      auth provider, topbar, dropzone+form edit, daftar
-  src/lib/             klien API berkredensial + data contoh + format
+  src/lib/             klien API bertipe + model types + data contoh
 docker-compose.yml
 docs/AUDIT.md          audit desain antislop
 ```
@@ -222,14 +258,20 @@ docs/AUDIT.md          audit desain antislop
 cd backend && go vet ./... && go test ./...
 # Uji integrasi PostgreSQL asli (opsional):
 TEST_DATABASE_URL=postgres://... go test ./internal/repository/ -run TestPostgresIntegration -v
-cd frontend && npm run lint && npm run build
+cd frontend && npm run lint && npm run typecheck && npm run build
 ```
 
 CI GitHub Actions (`.github/workflows/ci.yml`) menjalankan go vet +
-go test dan lint + build frontend pada setiap push/PR. Test handler
-mencakup register/login/logout/me, RBAC staff, isolasi lintas
-workspace, efek approval ke statistik/CSV, ringkasan budget, seed
-demo idempoten, dan konfigurasi CORS/cookie produksi.
+go test (termasuk uji integrasi + end-to-end terhadap service container
+PostgreSQL 16) dan lint + typecheck + build frontend pada setiap
+push/PR. Test mencakup register/login/logout/me, RBAC staff, isolasi
+lintas workspace, undangan (kedaluwarsa, pakai ulang, email beda,
+cabut), siklus job ekstraksi + retry + klaim konkuren, foto struk,
+laporan PDF, efek approval ke statistik/CSV, ringkasan budget, seed
+demo idempoten, dan konfigurasi CORS/cookie produksi. Uji end-to-end
+PostgreSQL asli menjalankan alur penuh: register → undangan → upload
+job → approval → budget → CSV/PDF → unduh foto → penolakan lintas
+workspace.
 
 ## Referensi komponen
 
@@ -244,14 +286,18 @@ tanpa Tailwind, tanpa gradien ungu, tanpa glassmorphism dekoratif tanpa fungsi.
 
 ## Batasan jujur & roadmap
 
-- Deploy publik belum dijalankan; konfigurasi Vercel + Render + Neon
-  siap di `docs/DEPLOY.md` (butuh login pemilik repo di tiga layanan).
+- Deploy publik adalah langkah terakhir dan belum dijalankan;
+  konfigurasi Vercel + Render + Neon siap di `docs/DEPLOY.md` (butuh
+  login pemilik repo di tiga layanan).
 - Ekstraksi AI asli butuh `GEMINI_API_KEY`; tanpa kunci, mode contoh
-  berlabel yang berjalan. Foto struk belum disimpan (object storage
-  adalah fase berikutnya), ekstraksi masih sinkron (belum antrean
-  background), dan undangan member masih by email user terdaftar
-  (belum token undangan).
-- Frontend masih JavaScript + JSDoc; konversi TypeScript strict adalah
-  langkah berikutnya setelah fitur SaaS ini stabil.
-- Export laporan bulanan PDF dan provider ekstraksi alternatif (OCR
-  lokal) di belakang interface yang sama.
+  berlabel yang berjalan.
+- Di Render free, filesystem bersifat ephemeral: foto struk dengan
+  driver lokal akan hilang saat service restart. Produksi sebaiknya
+  mengisi `S3_*` (S3-compatible) — lihat `docs/DEPLOY.md`.
+- Gambar asli milik job ekstraksi tidak dihapus otomatis (retensi
+  belum diatur); menghapus transaksi menghapus salinan fotonya.
+- Worker berjalan dalam proses backend yang sama (bukan layanan
+  antrean terpisah) — cukup untuk skala portofolio/UMKM kecil, dan
+  klaim job-nya aman bila backend diskalakan ke beberapa instance.
+- Provider ekstraksi alternatif (OCR lokal) bisa ditambah di belakang
+  interface yang sama.

@@ -56,7 +56,7 @@ func (s *Service) audit(ctx context.Context, workspaceID, actorID, action, entit
 	_ = s.repo.CreateAudit(ctx, domain.AuditLog{
 		ID: newUUID(), WorkspaceID: workspaceID, ActorID: actorID,
 		Action: action, EntityType: entityType, EntityID: entityID, Detail: detail,
-		CreatedAt: time.Now(),
+		CreatedAt: s.now(),
 	})
 }
 

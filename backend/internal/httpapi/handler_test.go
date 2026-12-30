@@ -21,8 +21,16 @@ import (
 
 func testServer(t *testing.T) http.Handler {
 	t.Helper()
+	handler, _ := testServerWithService(t)
+	return handler
+}
+
+// testServerWithService juga mengembalikan service-nya, supaya test
+// Phase 2 bisa menggerakkan worker (ProcessOneJob) dan menyuntik jam.
+func testServerWithService(t *testing.T) (http.Handler, *service.Service) {
+	t.Helper()
 	svc := service.New(repository.NewMemory(), extractor.NewSample())
-	return New(svc, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return New(svc, slog.New(slog.NewTextHandler(io.Discard, nil))), svc
 }
 
 // client adalah sesi uji: cookie + workspace aktif.
@@ -541,7 +549,7 @@ func uploadRequest(t *testing.T, fileName, mimeType string, content []byte) (*by
 }
 
 func TestExtractSampleModeRequiresAuth(t *testing.T) {
-	handler := testServer(t)
+	handler, svc := testServerWithService(t)
 	png := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
 
 	body, contentType := uploadRequest(t, "struk.png", "image/png", png)
@@ -553,21 +561,49 @@ func TestExtractSampleModeRequiresAuth(t *testing.T) {
 	owner := register(t, handler, "Aries", "aries@uji.id")
 	body, contentType = uploadRequest(t, "struk.png", "image/png", png)
 	rec = do(t, handler, owner, http.MethodPost, "/api/extract", body, contentType)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST extract = %d; body %s", rec.Code, rec.Body)
+	// Kontrak Phase 2: upload mengantrekan job (202), bukan hasil langsung.
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST extract = %d, mau 202; body %s", rec.Code, rec.Body)
 	}
-	var result struct {
-		Mode       string `json:"mode"`
-		Extraction struct {
-			Merchant string `json:"merchant"`
-			Total    int64  `json:"total"`
-		} `json:"extraction"`
+	var queued struct {
+		Job struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"job"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(rec.Body.Bytes(), &queued); err != nil {
 		t.Fatal(err)
 	}
-	if result.Mode != "contoh" || result.Extraction.Total <= 0 || result.Extraction.Merchant == "" {
-		t.Errorf("hasil ekstraksi contoh tidak masuk akal: %+v", result)
+	if queued.Job.ID == "" || queued.Job.Status != "queued" {
+		t.Fatalf("job awal harus queued: %s", rec.Body)
+	}
+
+	processed, err := svc.ProcessOneJob(httptest.NewRequest(http.MethodGet, "/", nil).Context())
+	if err != nil || !processed {
+		t.Fatalf("ProcessOneJob = %v, %v", processed, err)
+	}
+	rec = do(t, handler, owner, http.MethodGet, "/api/extract/jobs/"+queued.Job.ID, nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET job = %d; body %s", rec.Code, rec.Body)
+	}
+	var done struct {
+		Job struct {
+			Status string `json:"status"`
+			Result struct {
+				Mode       string `json:"mode"`
+				Extraction struct {
+					Merchant string `json:"merchant"`
+					Total    int64  `json:"total"`
+				} `json:"extraction"`
+			} `json:"result"`
+		} `json:"job"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &done); err != nil {
+		t.Fatal(err)
+	}
+	if done.Job.Status != "done" || done.Job.Result.Mode != "contoh" ||
+		done.Job.Result.Extraction.Total <= 0 || done.Job.Result.Extraction.Merchant == "" {
+		t.Errorf("hasil ekstraksi contoh tidak masuk akal: %s", rec.Body)
 	}
 }
 

@@ -61,6 +61,11 @@ func NewWithConfig(svc *service.Service, logger *slog.Logger, config Config) htt
 	mux.HandleFunc("PATCH /api/members/{userId}", h.changeMemberRole)
 	mux.HandleFunc("DELETE /api/members/{userId}", h.removeMember)
 
+	mux.HandleFunc("POST /api/invites", h.createInvite)
+	mux.HandleFunc("GET /api/invites", h.listInvites)
+	mux.HandleFunc("DELETE /api/invites/{id}", h.revokeInvite)
+	mux.HandleFunc("POST /api/invites/accept", h.acceptInvite)
+
 	mux.HandleFunc("GET /api/transactions", h.listTransactions)
 	mux.HandleFunc("POST /api/transactions", h.createTransaction)
 	mux.HandleFunc("GET /api/transactions/{id}", h.getTransaction)
@@ -68,7 +73,11 @@ func NewWithConfig(svc *service.Service, logger *slog.Logger, config Config) htt
 	mux.HandleFunc("DELETE /api/transactions/{id}", h.deleteTransaction)
 	mux.HandleFunc("POST /api/transactions/{id}/approve", h.reviewTransaction(true))
 	mux.HandleFunc("POST /api/transactions/{id}/reject", h.reviewTransaction(false))
+	mux.HandleFunc("GET /api/transactions/{id}/receipt", h.transactionReceipt)
 	mux.HandleFunc("POST /api/extract", h.extract)
+	mux.HandleFunc("GET /api/extract/jobs/{id}", h.getExtractJob)
+	mux.HandleFunc("POST /api/extract/jobs/{id}/retry", h.retryExtractJob)
+	mux.HandleFunc("GET /api/reports/monthly", h.monthlyReport)
 	mux.HandleFunc("GET /api/stats", h.stats)
 
 	mux.HandleFunc("GET /api/budgets", h.listBudgets)
@@ -124,7 +133,13 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error, fallback s
 	case errors.Is(err, service.ErrUnauthorized):
 		writeError(w, http.StatusUnauthorized, "Email atau password salah, atau sesi sudah berakhir. Silakan masuk lagi.")
 	case errors.Is(err, service.ErrForbidden):
-		writeError(w, http.StatusForbidden, "Peran Anda di workspace ini tidak mengizinkan tindakan tersebut.")
+		// Pesan spesifik dari service (setelah prefix sentinel)
+		// diteruskan apa adanya; selain itu pesan generik.
+		message := strings.TrimPrefix(err.Error(), service.ErrForbidden.Error()+": ")
+		if message == err.Error() {
+			message = "Peran Anda di workspace ini tidak mengizinkan tindakan tersebut."
+		}
+		writeError(w, http.StatusForbidden, message)
 	case errors.Is(err, repository.ErrNotFound):
 		writeError(w, http.StatusNotFound, "Data tidak ditemukan.")
 	case errors.Is(err, service.ErrConflict), errors.Is(err, repository.ErrConflict):
@@ -429,6 +444,9 @@ func writeCSV(w http.ResponseWriter, txs []domain.Transaction) {
 type createRequest struct {
 	domain.Extraction
 	Source string `json:"source"`
+	// ExtractionJobID opsional: job ekstraksi done yang gambar
+	// struk aslinya dilekatkan ke transaksi ini.
+	ExtractionJobID string `json:"extractionJobId"`
 }
 
 func (h *Handler) createTransaction(w http.ResponseWriter, r *http.Request) {
@@ -440,7 +458,7 @@ func (h *Handler) createTransaction(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	tx, err := h.svc.CreateTransaction(r.Context(), actor, req.Extraction, req.Source)
+	tx, err := h.svc.CreateTransactionFromJob(r.Context(), actor, req.Extraction, req.Source, req.ExtractionJobID)
 	if err != nil {
 		h.writeServiceError(w, err, "Gagal menyimpan transaksi.")
 		return
@@ -505,8 +523,12 @@ func (h *Handler) deleteTransaction(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// extract menerima upload gambar struk, menyimpannya, dan membuat
+// job ekstraksi di antrean (202). Hasil diambil lewat
+// GET /api/extract/jobs/{id} setelah worker memprosesnya.
 func (h *Handler) extract(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.requireActor(w, r); !ok {
+	actor, ok := h.requireActor(w, r)
+	if !ok {
 		return
 	}
 	// Batasi body sedikit di atas batas file untuk overhead multipart.
@@ -547,19 +569,14 @@ func (h *Handler) extract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.svc.Extract(r.Context(), extractor.File{
+	job, err := h.svc.CreateExtractionJob(r.Context(), actor, extractor.File{
 		Bytes: bytes, MIMEType: mimeType, Name: header.Filename,
 	})
 	if err != nil {
-		h.logger.Error("extract", "error", err)
-		status := http.StatusBadGateway
-		if strings.Contains(err.Error(), "validasi") {
-			status = http.StatusUnprocessableEntity
-		}
-		writeError(w, status, err.Error())
+		h.writeServiceError(w, err, "Gagal mengantrekan ekstraksi struk.")
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusAccepted, map[string]any{"job": job})
 }
 
 func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {

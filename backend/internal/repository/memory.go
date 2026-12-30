@@ -23,6 +23,8 @@ type Memory struct {
 	txs        map[string]domain.Transaction
 	budgets    map[string]domain.Budget
 	audits     []domain.AuditLog
+	invites    map[string]domain.Invite
+	jobs       map[string]domain.ExtractionJob
 }
 
 type memorySession struct {
@@ -39,6 +41,8 @@ func NewMemory() *Memory {
 		members:    map[string]map[string]domain.Member{},
 		txs:        map[string]domain.Transaction{},
 		budgets:    map[string]domain.Budget{},
+		invites:    map[string]domain.Invite{},
+		jobs:       map[string]domain.ExtractionJob{},
 	}
 }
 
@@ -289,6 +293,12 @@ func (m *Memory) UpdateTransaction(_ context.Context, tx domain.Transaction) (do
 		return domain.Transaction{}, ErrNotFound
 	}
 	tx.CreatedAt = existing.CreatedAt
+	// Gambar struk tidak berubah lewat update transaksi (sama seperti
+	// implementasi PostgreSQL yang tidak menyentuh kolom receipt_*).
+	tx.ReceiptKey = existing.ReceiptKey
+	tx.ReceiptContentType = existing.ReceiptContentType
+	tx.ReceiptSize = existing.ReceiptSize
+	tx.ExtractionJobID = existing.ExtractionJobID
 	m.txs[tx.ID] = tx
 	return tx, nil
 }

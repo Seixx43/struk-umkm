@@ -305,7 +305,8 @@ func (p *Postgres) CountOwners(ctx context.Context, workspaceID string) (int, er
 const txColumns = `id, merchant, to_char(date, 'YYYY-MM-DD'), category,
 	subtotal, tax, discount, total, payment_method, source, workspace_id,
 	COALESCE(created_by::text, ''), status, COALESCE(reviewed_by::text, ''),
-	reviewed_at, created_at`
+	reviewed_at, created_at, receipt_key, receipt_content_type, receipt_size,
+	COALESCE(extraction_job_id::text, '')`
 
 func scanTransaction(row pgx.Row) (domain.Transaction, error) {
 	var tx domain.Transaction
@@ -313,7 +314,8 @@ func scanTransaction(row pgx.Row) (domain.Transaction, error) {
 	err := row.Scan(&tx.ID, &tx.Merchant, &tx.Date, &category,
 		&tx.Subtotal, &tx.Tax, &tx.Discount, &tx.Total,
 		&tx.PaymentMethod, &tx.Source, &tx.WorkspaceID, &tx.CreatedBy,
-		&status, &tx.ReviewedBy, &tx.ReviewedAt, &tx.CreatedAt)
+		&status, &tx.ReviewedBy, &tx.ReviewedAt, &tx.CreatedAt,
+		&tx.ReceiptKey, &tx.ReceiptContentType, &tx.ReceiptSize, &tx.ExtractionJobID)
 	tx.Category = domain.Category(category)
 	tx.Status = domain.TxStatus(status)
 	return tx, err
@@ -432,13 +434,16 @@ func (p *Postgres) CreateTransaction(ctx context.Context, tx domain.Transaction)
 
 	err = dbTx.QueryRow(ctx,
 		`INSERT INTO transactions (id, merchant, date, category, subtotal, tax, discount,
-			total, payment_method, source, workspace_id, created_by, status, reviewed_by, reviewed_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			total, payment_method, source, workspace_id, created_by, status, reviewed_by, reviewed_at,
+			receipt_key, receipt_content_type, receipt_size, extraction_job_id)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		 RETURNING created_at`,
 		tx.ID, tx.Merchant, tx.Date, string(tx.Category), tx.Subtotal, tx.Tax,
 		tx.Discount, tx.Total, tx.PaymentMethod, tx.Source, tx.WorkspaceID,
 		nullableString(tx.CreatedBy), string(tx.Status),
-		nullableString(tx.ReviewedBy), tx.ReviewedAt).Scan(&tx.CreatedAt)
+		nullableString(tx.ReviewedBy), tx.ReviewedAt,
+		tx.ReceiptKey, tx.ReceiptContentType, tx.ReceiptSize,
+		nullableString(tx.ExtractionJobID)).Scan(&tx.CreatedAt)
 	if isUniqueViolation(err) {
 		return domain.Transaction{}, ErrConflict
 	}
